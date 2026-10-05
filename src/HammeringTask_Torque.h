@@ -29,6 +29,7 @@ typedef ndcurves::curve_constraints<point_t> curve_constraints_t;
 struct HammeringTask_Torque_DLLAPI HammeringTask_Torque : public mc_control::fsm::Controller
 {
 public:
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double dt, const mc_rtc::Configuration & config);
 
   bool run() override;
@@ -58,6 +59,9 @@ public:
   Eigen::Matrix3d nail_rot = Eigen::Matrix3d::Identity();
   Eigen::Vector3d nail_normal_vector_world_frame = {0, 0, 0};
   Eigen::Matrix6d P_n = Eigen::Matrix6d::Zero();
+  double retract_active_stiffness = 0.0;
+  double retract_active_damping = 0.0;
+  Eigen::Vector3d retract_impact_point = Eigen::Vector3d::Zero();
 
   // Runtime State
   bool impact_detected = false;
@@ -148,6 +152,7 @@ public:
 
   // Joint friction model & compensation
   bool enable_friction_compensation_ = false;
+  bool enable_retract_compliancy = true;
   std::vector<double> sim_friction_torques_;
   std::vector<double> joint_friction_torques_;
 };

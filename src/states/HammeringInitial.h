@@ -12,4 +12,8 @@ struct HammeringInitial : mc_control::fsm::State
 private:
   bool button_clicked_ = false;
   double total_time_elapsed_ = 0.0;
+  std::vector<std::vector<double>> initial_q_;
+  std::vector<std::vector<double>> target_q_;
+  double start_stiffness_ = 100.0;
+  double start_weight_ = 500.0;
 };

@@ -43,6 +43,8 @@ struct PostureParams
   double base_weight = 500.0;
   double base_stiffness = 100.0;
   double base_damping = 20.0;
+  
+  double return_ramp_duration = 1.5;
 
   double arm_nullspace_weight = 0.01;
   double arm_nullspace_stiffness = 100.0;
@@ -104,6 +106,18 @@ struct FrictionParams
   std::vector<std::string> joints; // Joints to compensate (empty = all)
 };
 
+struct RetractParams
+{
+  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.3};
+  double transform_task_stiffness = 100.0;
+  double transform_task_weight = 100.0;
+  double posture_task_stiffness = 1.0;
+  double posture_task_weight = 10.0;
+  double compliant_ramp_duration = 0.5;
+  bool show_target = false;
+  double timeout = 2.0;
+};
+
 struct ControllerParams
 {
   std::string control_mode = "Torque";
@@ -129,6 +143,7 @@ struct ControllerParams
   ImpulseParams impulse;
   ImpactDetectionParams impact;
   FrictionParams friction;
+  RetractParams retract;
 
   void load(const mc_rtc::Configuration & config);
 };

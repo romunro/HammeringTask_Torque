@@ -18,6 +18,7 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
 
   nail_rot = robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
   nail_normal_vector_world_frame = (nail_rot.transpose() * normal_vector_nail_frame).normalized();
+  retract_impact_point = robot(params_.nail_robot_name).frame(params_.nail_frame).position().translation();
 
   // Contact constraint for feet on ground (acceleration type)
   contactConstraintSet = std::make_unique<mc_solver::ContactConstraint>(timeStep, mc_solver::ContactConstraint::ContactType::Acceleration);

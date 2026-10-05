@@ -5,10 +5,21 @@
 #include <mc_rtc/gui/ComboInput.h>
 #include <mc_rtc/gui/Label.h>
 #include <mc_rtc/gui/Checkbox.h>
+#include <mc_rtc/gui/Transform.h>
 #include <mc_rtc/gui/plot.h>
 
 void HammeringTask_Torque::addToGUI()
 {
+  // 0. Debug visualizations
+  this->gui()->addElement({"Hammering task", "Debug"},
+    mc_rtc::gui::Transform("Hammer_head Frame (Control)",
+      [this]() { return this->robot().frame(params_.hammer_head_frame).position(); }
+    ),
+    mc_rtc::gui::Transform("Hammer_head Frame (Real)",
+      [this]() { return this->realRobot().frame(params_.hammer_head_frame).position(); }
+    )
+  );
+
   // 1. Trajectory configuration
   this->gui()->addElement({"Hammering task", "Trajectory"},
     mc_rtc::gui::NumberInput("BSpline Duration [s]",
@@ -40,8 +51,28 @@ void HammeringTask_Torque::addToGUI()
       [this](const Eigen::Vector6d & dw) { params_.trajectory.dimweights = dw; })
   );
 
+  // 1.5 Global Posture Task
+  this->gui()->addElement({"Hammering task", "Global Posture Task"},
+    mc_rtc::gui::NumberInput("Stiffness",
+      [this]() { return params_.posture.base_stiffness; },
+      [this](double v) { 
+        params_.posture.base_stiffness = std::max(0.0, v); 
+        params_.posture.base_damping = 2.0 * std::sqrt(params_.posture.base_stiffness);
+        apply_parameters(); 
+      }),
+    mc_rtc::gui::NumberInput("Weight",
+      [this]() { return params_.posture.base_weight; },
+      [this](double v) { params_.posture.base_weight = std::max(0.0, v); apply_parameters(); })
+    , mc_rtc::gui::NumberInput("Return Ramp Duration [s]",
+      [this]() { return params_.posture.return_ramp_duration; },
+      [this](double v) { params_.posture.return_ramp_duration = std::max(0.0, v); })
+  );
+
   // 2. Impulse Constraint configuration
   this->gui()->addElement({"Hammering task", "Impulse Constraint"},
+    mc_rtc::gui::Checkbox(params_.linear_constraint_button_name,
+      [this]() { return params_.impulse.linear_impulsive_torque_ctr_flag; },
+      [this]() { params_.impulse.linear_impulsive_torque_ctr_flag = !params_.impulse.linear_impulsive_torque_ctr_flag; }),
     mc_rtc::gui::NumberInput("Restitution (c_res)",
       [this]() { return params_.impulse.c_res; },
       [this](double val) { params_.impulse.c_res = val; }),
@@ -73,9 +104,6 @@ void HammeringTask_Torque::addToGUI()
 
   // 3. Controller Status & Controls
   this->gui()->addElement({"Hammering task", "Status"},
-    mc_rtc::gui::Checkbox(params_.linear_constraint_button_name,
-      [this]() { return params_.impulse.linear_impulsive_torque_ctr_flag; },
-      [this]() { params_.impulse.linear_impulsive_torque_ctr_flag = !params_.impulse.linear_impulsive_torque_ctr_flag; }),
     mc_rtc::gui::Label("Impact detected", [this]() -> bool { return impact_detected; }),
     mc_rtc::gui::Label("Impulse constraint active", [this]() -> bool { return impulsive_constraint_flag; }),
     mc_rtc::gui::Label("Completed trajectories", [this]() { return trajectories_executed; }),
@@ -150,6 +178,52 @@ void HammeringTask_Torque::addToGUI()
       [this]() { return effective_mass_d; }),
     mc_rtc::gui::Label("Projected Momentum [kg.m/s]",
       [this]() { return projected_momentum_of_hammer_tip; })
+  );
+
+  // 6. Retract Phase configuration
+  this->gui()->addElement({"Hammering task", "Retract Phase"},
+    mc_rtc::gui::Checkbox("Enable Compliant Bounce", 
+      [this]() { return enable_retract_compliancy; },
+      [this]() { enable_retract_compliancy = !enable_retract_compliancy; }),
+    mc_rtc::gui::Checkbox("Visualize Retract Target",
+      [this]() { return params_.retract.show_target; },
+      [this]() { 
+        params_.retract.show_target = !params_.retract.show_target;
+        if(params_.retract.show_target)
+        {
+          this->gui()->addElement({"Hammering task", "Retract Phase"},
+            mc_rtc::gui::Transform("targetpose_transform", [this]() {
+              Eigen::Vector3d target_pos = retract_impact_point + params_.retract.retract_offset;
+              Eigen::Matrix3d target_rot = sva::RotX(M_PI) * sva::RotY(M_PI / 2.0) 
+                  * robots().robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
+              return sva::PTransformd(target_rot, target_pos);
+            })
+          );
+        }
+        else
+        {
+          this->gui()->removeElement({"Hammering task", "Retract Phase"}, "targetpose_transform");
+        }
+      }),
+    mc_rtc::gui::NumberInput("Compliant Ramp Duration [s]",
+      [this]() { return params_.retract.compliant_ramp_duration; },
+      [this](double v) { params_.retract.compliant_ramp_duration = std::max(0.0, v); }),
+    mc_rtc::gui::NumberInput("Timeout [s]",
+      [this]() { return params_.retract.timeout; },
+      [this](double v) { params_.retract.timeout = std::max(0.0, v); }),
+    mc_rtc::gui::ArrayInput("Retract Offset (XYZ) [m]", {"x", "y", "z"},
+      [this]() { return params_.retract.retract_offset; },
+      [this](const Eigen::Vector3d & v) { params_.retract.retract_offset = v; }),
+    mc_rtc::gui::NumberInput("Task Stiffness",
+      [this]() { return params_.retract.transform_task_stiffness; },
+      [this](double v) { params_.retract.transform_task_stiffness = v; }),
+    mc_rtc::gui::Label("Target Damping (Auto)",
+      [this]() { return 2.0 * std::sqrt(params_.retract.transform_task_stiffness); }),
+    mc_rtc::gui::NumberInput("Task Weight",
+      [this]() { return params_.retract.transform_task_weight; },
+      [this](double v) { params_.retract.transform_task_weight = v; }),
+    mc_rtc::gui::Label("Active Stiffness", [this]() { return retract_active_stiffness; }),
+    mc_rtc::gui::Label("Active Damping", [this]() { return retract_active_damping; })
   );
 
   this->gui()->addElement({"Plots"},

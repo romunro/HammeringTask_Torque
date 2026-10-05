@@ -97,6 +97,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(post.has("damping"))
     {
       post("damping", posture.base_damping);
+    if(post.has("return_ramp_duration")) post("return_ramp_duration", posture.return_ramp_duration);
     }
     else
     {
@@ -220,6 +221,31 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(cc.has("init_velocity")) cc("init_velocity", trajectory.init_velocity);
       else if(cc.has("magic_init_velocity")) cc("magic_init_velocity", trajectory.init_velocity);
     }
+  }
+
+  // Load retract params from the FSM state configuration if available
+  if(config.has("states") && config("states").has("Hammer::Retract"))
+  {
+    auto rConf = config("states")("Hammer::Retract");
+    if(rConf.has("retract_offset")) rConf("retract_offset", retract.retract_offset);
+    else if(rConf.has("post_impact_get_away_distance")) 
+    {
+      auto distConf = rConf("post_impact_get_away_distance");
+      if(distConf.isArray()) {
+        Eigen::Vector3d arr = distConf;
+        retract.retract_offset = arr;
+      }
+      else {
+        double dist = distConf;
+        retract.retract_offset = {0.0, 0.0, dist};
+      }
+    }
+    if(rConf.has("transform_task_stiffness")) rConf("transform_task_stiffness", retract.transform_task_stiffness);
+    if(rConf.has("transform_task_weight")) rConf("transform_task_weight", retract.transform_task_weight);
+    if(rConf.has("posture_task_stiffness")) rConf("posture_task_stiffness", retract.posture_task_stiffness);
+    if(rConf.has("posture_task_weight")) rConf("posture_task_weight", retract.posture_task_weight);
+    if(rConf.has("timeout")) rConf("timeout", retract.timeout);
+    if(rConf.has("compliant_ramp_duration")) rConf("compliant_ramp_duration", retract.compliant_ramp_duration);
   }
 }
 
