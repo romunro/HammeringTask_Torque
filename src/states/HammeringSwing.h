@@ -25,6 +25,7 @@ private:
 
   double total_time_elapsed_ = 0.0;
   bool stop_ = false;
+  std::vector<std::vector<double>> initial_posture_;
 
   inline static const std::unordered_map<std::string, int> joint_index_map = {
       {"LCY" , 0},
