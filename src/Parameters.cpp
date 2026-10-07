@@ -184,12 +184,6 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(ht.has("nail_target_position")) ht("nail_target_position", trajectory.nail_target_position);
     else if(ht.has("hitting_target")) ht("hitting_target", trajectory.nail_target_position);
 
-    if(ht.has("arm_nullspace_posture_weight")) ht("arm_nullspace_posture_weight", posture.arm_nullspace_weight);
-    if(ht.has("arm_nullspace_posture_stiffness")) ht("arm_nullspace_posture_stiffness", posture.arm_nullspace_stiffness);
-    posture.arm_nullspace_damping = 2.0 * std::sqrt(posture.arm_nullspace_stiffness);
-
-    if(ht.has("effective_mass_maximization_task_weight")) ht("effective_mass_maximization_task_weight", trajectory.effective_mass_maximization_weight);
-
     if(ht.has("vector_orientation_task_weight")) ht("vector_orientation_task_weight", vector_orientation.weight);
     if(ht.has("vector_orientation_task_stiffness")) ht("vector_orientation_task_stiffness", vector_orientation.stiffness);
     if(ht.has("vector_orientation_task_damping")) ht("vector_orientation_task_damping", vector_orientation.damping);
@@ -221,6 +215,17 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(cc.has("init_velocity")) cc("init_velocity", trajectory.init_velocity);
       else if(cc.has("magic_init_velocity")) cc("magic_init_velocity", trajectory.init_velocity);
     }
+  }
+
+  if(gp.has("mass_maximization"))
+  {
+    auto mm = gp("mass_maximization");
+    if(mm.has("weight")) mm("weight", posture.arm_nullspace_weight);
+    if(mm.has("stiffness")) mm("stiffness", posture.arm_nullspace_stiffness);
+    if(mm.has("damping")) mm("damping", posture.arm_nullspace_damping);
+    else posture.arm_nullspace_damping = 2.0 * std::sqrt(posture.arm_nullspace_stiffness);
+
+    if(mm.has("optimization_weight")) mm("optimization_weight", trajectory.effective_mass_maximization_weight);
   }
 
   // Load retract params from the FSM state configuration if available

@@ -213,9 +213,9 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   posture->dimWeight(dimW);
   posture->jointGains(ctl.solver(), jgs);
   
-  // Impact detection (active only in the last 90% of the trajectory to avoid initial acceleration spikes)
+  // Impact detection (active only after 90% of the trajectory to avoid upswing acceleration spikes)
   double hand_force = ctl.robot().forceSensor("LeftHandForceSensor").force().norm();
-  bool impact_sensor_active = (total_time_elapsed_ >= 0.1 * ctl.params_.trajectory.duration);
+  bool impact_sensor_active = (total_time_elapsed_ >= 0.9 * ctl.params_.trajectory.duration);
   ctl.impact_detected = (impact_sensor_active && hand_force >= ctl.params_.impact.sensor_force_threshold);
 
   bool stop_height_flag = (ctl.hammer_tip_actual_position_vector.z() < ctl.params_.trajectory.nail_target_position.z());
