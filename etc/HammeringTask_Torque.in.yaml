@@ -127,7 +127,7 @@ global_controller_params:
       weight: 500.0
       # pitch: -0.05
     pelvis:
-      stiffness: 100.0.0
+      stiffness: 100.0
       damping: 100.0
       weight: 2000.0
     dcm:
@@ -227,39 +227,39 @@ ObserverPipelines:
   observers:
   - type: Encoder # Joint state (q, q̇)
     config:
-      position: encoderValues  # use real joint positions  (to prevent drift)
+      # position: encoderValues  # use real joint positions  (to prevent drift)
       velocity: encoderVelocities           
   # - type: Attitude # Orientation (R) from imu data
-  #   update: false
+  #   update: true
   # - type: KinematicInertial #Full 6D Pose (R, p) & Velocity from imu data and using the foot frame
-  #   update: false
+  #   update: true
   #   config:
   #     anchorFrame:
   #       maxAnchorFrameDiscontinuity: 0.05
-  - type: BodySensor  # Full 6D Pose (R, p) & Velocity from groundtruth in Mujoco
+  # - type: BodySensor  # Full 6D Pose (R, p) & Velocity from groundtruth in Mujoco
+  #   update: true
+  #   config:
+  #     bodySensor: FloatingBase
+  - type: Tilt # Full 6D Pose (R, p) & Velocity nonlinear observer used for walking
+    required: true
     update: true
     config:
-      bodySensor: FloatingBase
-  # - type: Tilt # Full 6D Pose (R, p) & Velocity nonlinear observer used for walking
-  #   required: false
-  #   update: false
-  #   config:
-  #     leggedOdometry:
-  #       kappa: 10
-  #       lambdaInf: 0.001
-  #       correctContacts: true
-  #       odometryType: Flat
-  #     filterGains:
-  #       initAlpha: 100
-  #       initBeta: 1
-  #       initGamma: 2
-  #       finalAlpha: 100
-  #       finalBeta: 1
-  #       finalGamma: 2
-  #     contacts:
-  #       contactsDetection: Surfaces
-  #       surfacesForContactDetection:
-  #       - RightFootCenter
-  #       - LeftFootCenter
-  #       schmittTriggerLowerPropThreshold: 0.15
-  #       schmittTriggerUpperPropThreshold: 0.30
+      leggedOdometry:
+        kappa: 10
+        lambdaInf: 0.001
+        correctContacts: true
+        odometryType: Flat
+      filterGains:
+        initAlpha: 100
+        initBeta: 1
+        initGamma: 2
+        finalAlpha: 100
+        finalBeta: 1
+        finalGamma: 2
+      contacts:
+        contactsDetection: Surfaces
+        surfacesForContactDetection:
+        - RightFootCenter
+        - LeftFootCenter
+        schmittTriggerLowerPropThreshold: 0.15
+        schmittTriggerUpperPropThreshold: 0.30

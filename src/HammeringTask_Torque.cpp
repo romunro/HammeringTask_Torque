@@ -16,6 +16,27 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   datastore().make<std::string>("ControlMode", params_.control_mode);
   datastore().make<std::string>("Coriolis", "Yes"); 
 
+  datastore().make_call(
+      "KinematicAnchorFrame::" + robot().name(),
+      [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
+        sva::PTransformd anchorPose =
+            sva::interpolate(r.surfacePose("RightFootCenter"), r.surfacePose("LeftFootCenter"), 0.5);
+
+        const std::string & rightFootBody = r.surface("RightFootCenter").bodyName();
+        const std::string & leftFootBody = r.surface("LeftFootCenter").bodyName();
+        const sva::MotionVecd & v_rf = r.mbc().bodyVelW[r.bodyIndexByName(rightFootBody)];
+        const sva::MotionVecd & v_lf = r.mbc().bodyVelW[r.bodyIndexByName(leftFootBody)];
+        Eigen::Vector3d p_rf = r.surfacePose("RightFootCenter").translation();
+        Eigen::Vector3d p_lf = r.surfacePose("LeftFootCenter").translation();
+        Eigen::Vector3d p_rBody = r.bodyPosW(rightFootBody).translation();
+        Eigen::Vector3d p_lBody = r.bodyPosW(leftFootBody).translation();
+        Eigen::Vector3d v_rf_point = v_rf.linear() + v_rf.angular().cross(p_rf - p_rBody);
+        Eigen::Vector3d v_lf_point = v_lf.linear() + v_lf.angular().cross(p_lf - p_lBody);
+        Eigen::Vector3d anchorVel = 0.5 * (v_rf_point + v_lf_point);
+
+        return {anchorPose, anchorVel};
+      });
+
   nail_rot = robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
   nail_normal_vector_world_frame = (nail_rot.transpose() * normal_vector_nail_frame).normalized();
   retract_impact_point = robot(params_.nail_robot_name).frame(params_.nail_frame).position().translation();
