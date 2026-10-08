@@ -155,7 +155,7 @@ global_controller_params:
       - 1.0
       - 1.0
       - 0.5
-      height: 0.94
+      height: 0.985
     contact:
       weight: 100000.0
       stiffness:
