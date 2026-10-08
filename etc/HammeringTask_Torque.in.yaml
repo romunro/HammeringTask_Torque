@@ -46,6 +46,7 @@ hrp5_p:
     stiffness: 100.0
     damping: 20.0
     weight: 500.0
+    return_to_posture_time: 5.0
 
 global_controller_params:
   timestep: 0.005
@@ -69,7 +70,7 @@ global_controller_params:
     nail: nail
   impact_detection:
     nail_impact_force_threshold: 100
-    sensor_impact_force_threshold: 100
+    sensor_impact_force_threshold: 200
     max_number_of_hits: 5
   hitting_constraint_paramater:
     c_res: 1   
@@ -189,12 +190,13 @@ states:
   Hammer::Retract:
     base: HammeringRetract
     post_impact_get_away_distance: [-0.10, 0, 0.15]
-    transform_task_stiffness: 150.0
-    transform_task_damping: 25.0
+    transform_task_stiffness: 60.0
+    transform_task_damping: 15.5
     transform_task_weight: 100.0
+    compliant_ramp_duration: 1.5
     posture_task_stiffness: 1.0
     posture_task_weight: 10.0
-    timeout: 2.0
+    timeout: 3.5
   Hammer::HammeringFSM:
     base: Meta
     transitions:

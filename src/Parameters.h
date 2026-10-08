@@ -44,7 +44,7 @@ struct PostureParams
   double base_stiffness = 100.0;
   double base_damping = 20.0;
   
-  double return_ramp_duration = 1.5;
+  double return_ramp_duration = 5.0;
 
   double arm_nullspace_weight = 0.01;
   double arm_nullspace_stiffness = 100.0;
@@ -113,7 +113,7 @@ struct RetractParams
   double transform_task_weight = 100.0;
   double posture_task_stiffness = 1.0;
   double posture_task_weight = 10.0;
-  double compliant_ramp_duration = 0.5;
+  double compliant_ramp_duration = 1.5;
   bool show_target = false;
   double timeout = 2.0;
 };

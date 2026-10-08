@@ -97,12 +97,13 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(post.has("damping"))
     {
       post("damping", posture.base_damping);
-    if(post.has("return_ramp_duration")) post("return_ramp_duration", posture.return_ramp_duration);
     }
     else
     {
       posture.base_damping = 2.0 * std::sqrt(posture.base_stiffness);
     }
+    if(post.has("return_to_posture_time")) post("return_to_posture_time", posture.return_ramp_duration);
+    if(post.has("return_ramp_duration")) post("return_ramp_duration", posture.return_ramp_duration);
   }
 
   if(gp.has("stabilizer"))
