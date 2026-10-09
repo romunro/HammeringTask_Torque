@@ -32,6 +32,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
     // Capture the starting stiffness and weight so we can ramp them smoothly
     start_stiffness_ = posture->stiffness();
     start_weight_ = posture->weight();
+    start_damping_ = posture->damping();
   }
 
   mc_rtc::log::info("[HammeringInitial] Entered idle state, waiting for trigger.");
@@ -42,7 +43,7 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   total_time_elapsed_ += ctl.solver().dt();
 
-  // Smoothly ramp the posture task back to its high stiffness standard posture
+  // Smoothly ramp the posture task back to its standard posture
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
   {
@@ -52,9 +53,10 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
       double ratio = total_time_elapsed_ / ramp_duration;
       double current_stiffness = start_stiffness_ + ratio * (ctl.params_.posture.base_stiffness - start_stiffness_);
       double current_weight = start_weight_ + ratio * (ctl.params_.posture.base_weight - start_weight_);
+      double current_damping = start_damping_ + ratio * (ctl.params_.posture.base_damping - start_damping_);
       posture->stiffness(current_stiffness);
       posture->weight(current_weight);
-      posture->damping(2.0 * std::sqrt(current_stiffness));
+      posture->damping(current_damping);
     }
     else
     {

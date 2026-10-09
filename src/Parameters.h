@@ -19,9 +19,9 @@ struct StabilizerParams
   double pelvis_damping = 100.0;
   double pelvis_weight = 2000.0;
 
-  Eigen::Vector2d dcm_p = {3.0, 3.0};
-  Eigen::Vector2d dcm_i = {1.5, 1.5};
-  Eigen::Vector2d dcm_d = {1.2, 1.2};
+  Eigen::Vector2d dcm_p = {3.5, 3.5};
+  Eigen::Vector2d dcm_i = {0.0, 0.0};
+  Eigen::Vector2d dcm_d = {0.3, 0.3};
 
   Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 500.0};
   Eigen::Vector3d com_damping = {70.0, 70.0, 50.0};

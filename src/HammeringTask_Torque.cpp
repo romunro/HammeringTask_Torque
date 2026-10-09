@@ -291,7 +291,10 @@ bool HammeringTask_Torque::run()
     should_plot_tick_ = false;
   }
 
-  bool ret = mc_control::fsm::Controller::run(mc_solver::FeedbackType::ClosedLoopIntegrateReal);
+  auto fType = (params_.control_mode == "Position") 
+                     ? mc_solver::FeedbackType::OpenLoop 
+                     : mc_solver::FeedbackType::ClosedLoopIntegrateReal;
+  bool ret = mc_control::fsm::Controller::run(fType);
   if(!ret) return false;
 
   // 1. Retrieve simulation friction torque added to each joint

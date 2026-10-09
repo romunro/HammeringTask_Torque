@@ -68,6 +68,23 @@ void HammeringTask_Torque::addToGUI()
       [this](double v) { params_.posture.return_ramp_duration = std::max(0.0, v); })
   );
 
+  // 1.6 LIPM Stabilizer & CoM
+  this->gui()->addElement({"Hammering task", "Stabilizer"},
+    mc_rtc::gui::NumberInput("CoM Height [m]",
+      [this]() { return params_.stabilizer.com_height; },
+      [this](double v) { 
+        params_.stabilizer.com_height = v; 
+        params_.stabilizer.has_com_height = true;
+        apply_parameters(); 
+      }),
+    mc_rtc::gui::NumberInput("Torso Pitch [rad]",
+      [this]() { return params_.stabilizer.torso_pitch; },
+      [this](double v) { 
+        params_.stabilizer.torso_pitch = v; 
+        apply_parameters(); 
+      })
+  );
+
   // 2. Impulse Constraint configuration
   this->gui()->addElement({"Hammering task", "Impulse Constraint"},
     mc_rtc::gui::Checkbox(params_.linear_constraint_button_name,

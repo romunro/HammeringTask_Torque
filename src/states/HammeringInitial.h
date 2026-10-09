@@ -14,6 +14,7 @@ private:
   double total_time_elapsed_ = 0.0;
   std::vector<std::vector<double>> initial_q_;
   std::vector<std::vector<double>> target_q_;
-  double start_stiffness_ = 100.0;
-  double start_weight_ = 500.0;
+  double start_stiffness_ = 10.0;
+  double start_weight_ = 20.0;
+  double start_damping_ = 20.0;
 };
