@@ -46,8 +46,7 @@ hrp5_p:
     stiffness: 10.0
     damping: 20.0
     weight: 20.0
-    return_to_posture_time: 2.0
-
+    return_to_posture_time: 3.5
 global_controller_params:
   timestep: 0.005
   friction:
@@ -92,8 +91,8 @@ global_controller_params:
     bspline_task_weight: 500
     bspline_duration: 2
     bspline_waypoint_height: 0.4
-    bspline_task_stiffness: 500
-    bspline_task_damping: 150
+    bspline_task_stiffness: 10
+    bspline_task_damping: 8
     bspline_dimweight_tx: 1
     bspline_dimweight_ty: 1
     bspline_dimweight_tz: 1
@@ -101,8 +100,8 @@ global_controller_params:
     bspline_dimweight_ry: 0
     bspline_dimweight_rz: 0
     vector_orientation_task_weight: 200 
-    vector_orientation_task_stiffness: 100
-    vector_orientation_task_damping: 20
+    vector_orientation_task_stiffness: 7
+    vector_orientation_task_damping: 5
     curve_constraints:
       final_velocity:
       - 0
@@ -120,12 +119,12 @@ global_controller_params:
     weight: 0.01
     stiffness: 20.0
     damping: 8.94
-    optimization_weight: 5.0
+    optimization_weight: 2.0
   stabilizer:
     torso:
       stiffness: 10.0
       weight: 100.0
-      # pitch: -0.05
+      pitch: 0.1
     pelvis:
       stiffness: 1000.0
       weight: 1000.0
@@ -134,8 +133,8 @@ global_controller_params:
       - 3.5
       - 3.5
       i:
-      - 0.0
-      - 0.0
+      - 10.0
+      - 10.0
       d:
       - 0.3
       - 0.3
@@ -180,10 +179,10 @@ states:
   Hammer::Retract:
     base: HammeringRetract
     post_impact_get_away_distance: [-0.10, 0, 0.15]
-    transform_task_stiffness: 60.0
-    transform_task_damping: 15.5
+    transform_task_stiffness: 150.0
+    transform_task_damping: 80.5
     transform_task_weight: 100.0
-    compliant_ramp_duration: 1.5
+    compliant_ramp_duration: 0.2
     posture_task_stiffness: 1.0
     posture_task_weight: 10.0
     timeout: 3.5
