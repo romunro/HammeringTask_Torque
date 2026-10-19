@@ -43,9 +43,9 @@ ControlMode: Position
 # Posture task (tuned for position-controlled stabilization)
 hrp5_p:
   posture:
-    stiffness: 10.0
-    damping: 20.0
-    weight: 20.0
+    stiffness: 1.0
+    damping: 15.0
+    weight: 5.0
     return_to_posture_time: 3.5
 global_controller_params:
   timestep: 0.005
@@ -124,29 +124,28 @@ global_controller_params:
     torso:
       stiffness: 10.0
       weight: 100.0
-      pitch: 0.1
+      pitch: 0.0
     pelvis:
-      stiffness: 1000.0
-      weight: 1000.0
+      stiffness: 10.0
+      weight: 100.0
     dcm:
       p:
-      - 3.5
-      - 3.5
+      - 4.0
+      - 4.0
       i:
       - 10.0
       - 10.0
       d:
-      - 0.3
-      - 0.3
+      - 0.5
+      - 0.5
     com:
       stiffness:
       - 1000.0
       - 1000.0
-      - 1000.0
+      - 100.0
       weight: 1000.0
-      height: 0.94
     contact:
-      weight: 100000.0
+      weight: 10000.0
       stiffness:
       - 1.0
       - 1.0
@@ -167,9 +166,13 @@ global_controller_params:
       df_admittance:
       - 0.0
       - 0.0
-      - 0.0
+      - 0.0001
       df_damping:
       - 0.0
+      - 0.0
+      - 0.0
+    zmpcc:
+      com_admittance:
       - 0.0
       - 0.0
 

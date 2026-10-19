@@ -44,8 +44,8 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   // Contact constraint for feet on ground (acceleration type)
   contactConstraintSet = std::make_unique<mc_solver::ContactConstraint>(timeStep, mc_solver::ContactConstraint::ContactType::Acceleration);
   solver().addConstraintSet(contactConstraintSet);
-  addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-  addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  addContact({robot().name(), "ground", "LeftFoot", "AllGround", mc_rbdyn::Contact::defaultFriction});
+  addContact({robot().name(), "ground", "RightFoot", "AllGround", mc_rbdyn::Contact::defaultFriction});
 
   // Dynamics constraint
   dynamicsConstraint = std::make_unique<mc_solver::DynamicsConstraint>(
@@ -57,7 +57,7 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
 
   // LIPM Stabilizer Task
   stabiConf = robot().module().defaultLIPMStabilizerConfiguration();
-  stabiConf.copMaxVel = {{3., 3., 3.}, {0.1, 0.1, 0.1}};
+  stabiConf.copMaxVel = {{0.3, 0.3, 0.3}, {0.1, 0.1, 0.1}};
 
   stabilizerTask = std::make_shared<mc_tasks::lipm_stabilizer::StabilizerTask>(
       solver().robots(),
@@ -72,7 +72,10 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   stabilizerTask->configure(stabiConf);
   solver().addTask(stabilizerTask);
 
+  nominal_com_ = robot().com();
   apply_parameters();
+  stabilizerTask->staticTarget(nominal_com_);
+  stabilizerTask->enable();
 
   auto ext_wrench_conf = stabilizerTask->externalWrenchConfiguration();
   ext_wrench_conf.addExpectedCoMOffset = true;
@@ -291,6 +294,11 @@ bool HammeringTask_Torque::run()
     should_plot_tick_ = false;
   }
 
+  if(stabilizerTask)
+  {
+    stabilizerTask->staticTarget(nominal_com_);
+  }
+
   auto fType = (params_.control_mode == "Position") 
                      ? mc_solver::FeedbackType::OpenLoop 
                      : mc_solver::FeedbackType::ClosedLoopIntegrateReal;
@@ -412,14 +420,17 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
 
   comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   mc_control::fsm::Controller::reset(reset_data);
+  nominal_com_ = robot().com();
   stabilizerTask->reset();
   apply_parameters();
+  stabilizerTask->staticTarget(nominal_com_);
+  stabilizerTask->enable();
 
   joint_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
   sim_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
 
-  addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-  addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  addContact({robot().name(), "ground", "LeftFoot", "AllGround", mc_rbdyn::Contact::defaultFriction});
+  addContact({robot().name(), "ground", "RightFoot", "AllGround", mc_rbdyn::Contact::defaultFriction});
 
   mc_rtc::log::info("[HammeringTask_Torque] Controller reset complete.");
 }

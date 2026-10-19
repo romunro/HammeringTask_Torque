@@ -177,6 +177,10 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(stab("contact").has("df_admittance")) stab("contact")("df_admittance", stabilizer.df_admittance);
       if(stab("contact").has("df_damping")) stab("contact")("df_damping", stabilizer.df_damping);
     }
+    if(stab.has("zmpcc"))
+    {
+      if(stab("zmpcc").has("com_admittance")) stab("zmpcc")("com_admittance", stabilizer.zmpcc_com_admittance);
+    }
   }
 
   if(gp.has("hitting_tasks_paramater"))
@@ -312,6 +316,7 @@ void HammeringTask_Torque::apply_parameters()
     c.dfDamping = params_.stabilizer.df_damping;
     c.torsoPitch = params_.stabilizer.torso_pitch;
     c.comDimWeight = params_.stabilizer.com_dim_weight;
+    c.zmpcc.comAdmittance = params_.stabilizer.zmpcc_com_admittance;
     if(params_.stabilizer.has_com_height)
     {
       c.comHeight = params_.stabilizer.com_height;
@@ -320,9 +325,8 @@ void HammeringTask_Torque::apply_parameters()
 
     if(params_.stabilizer.has_com_height)
     {
-      Eigen::Vector3d com = stabilizerTask->targetCoM();
-      com.z() = params_.stabilizer.com_height;
-      stabilizerTask->staticTarget(com);
+      nominal_com_.z() = params_.stabilizer.com_height;
+      stabilizerTask->staticTarget(nominal_com_);
       mc_rtc::log::info("[HammeringTask_Torque] Applied CoM height target: {}", params_.stabilizer.com_height);
     }
   }

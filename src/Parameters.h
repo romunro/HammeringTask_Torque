@@ -10,41 +10,43 @@
 
 struct StabilizerParams
 {
-  double torso_stiffness = 50.0;
-  double torso_damping = 25.0;
-  double torso_weight = 300.0;
-  double torso_pitch = -0.05;
+  double torso_stiffness = 10.0;
+  double torso_damping = 6.32;
+  double torso_weight = 100.0;
+  double torso_pitch = 0.0;
 
-  double pelvis_stiffness = 1000.0;
-  double pelvis_damping = 100.0;
-  double pelvis_weight = 2000.0;
+  double pelvis_stiffness = 10.0;
+  double pelvis_damping = 6.32;
+  double pelvis_weight = 100.0;
 
-  Eigen::Vector2d dcm_p = {3.5, 3.5};
-  Eigen::Vector2d dcm_i = {0.0, 0.0};
-  Eigen::Vector2d dcm_d = {0.3, 0.3};
+  Eigen::Vector2d dcm_p = {4.0, 4.0};
+  Eigen::Vector2d dcm_i = {10.0, 10.0};
+  Eigen::Vector2d dcm_d = {0.5, 0.5};
 
-  Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 500.0};
-  Eigen::Vector3d com_damping = {70.0, 70.0, 50.0};
+  Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 100.0};
+  Eigen::Vector3d com_damping = {63.25, 63.25, 20.0};
   double com_weight = 1000.0;
-  Eigen::Vector3d com_dim_weight = {1.0, 1.0, 0.5};
-  double com_height = 0.94;
-  bool has_com_height = true;
+  Eigen::Vector3d com_dim_weight = {1.0, 1.0, 1.0};
+  double com_height = 0.962871;
+  bool has_com_height = false;
 
-  double contact_weight = 100000.0;
+  double contact_weight = 10000.0;
   sva::MotionVecd contact_stiffness = sva::MotionVecd({1.0, 1.0, 1.0}, {1.0, 1.0, 1.0});
-  sva::MotionVecd contact_damping = sva::MotionVecd({400.0, 400.0, 400.0}, {400.0, 400.0, 400.0});
-  Eigen::Vector2d contact_admittance = {0.003, 0.003};
+  sva::MotionVecd contact_damping = sva::MotionVecd({300.0, 300.0, 300.0}, {300.0, 300.0, 300.0});
+  Eigen::Vector2d contact_admittance = {0.008, 0.008};
   mc_rbdyn::Gains3d df_admittance = {0.0, 0.0, 0.0001};
-  mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 1.0};
+  mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 0.0};
+
+  Eigen::Vector2d zmpcc_com_admittance = {0.0, 0.0};
 };
 
 struct PostureParams
 {
-  double base_weight = 500.0;
-  double base_stiffness = 100.0;
-  double base_damping = 20.0;
+  double base_weight = 5.0;
+  double base_stiffness = 1.0;
+  double base_damping = 15.0;
   
-  double return_ramp_duration = 5.0;
+  double return_ramp_duration = 3.5;
 
   double arm_nullspace_weight = 0.01;
   double arm_nullspace_stiffness = 100.0;

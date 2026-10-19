@@ -29,6 +29,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
   if(posture)
   {
     posture->resetJointsSelector(ctl.solver());
+    posture->target(ctl.robot().module().stance());
     // Capture the starting stiffness and weight so we can ramp them smoothly
     start_stiffness_ = posture->stiffness();
     start_weight_ = posture->weight();

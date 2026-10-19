@@ -130,6 +130,7 @@ public:
   std::unique_ptr<mc_solver::ContactConstraint> contactConstraintSet;
   std::shared_ptr<mc_tasks::lipm_stabilizer::StabilizerTask> stabilizerTask;
   mc_rbdyn::lipm_stabilizer::StabilizerConfiguration stabiConf;
+  Eigen::Vector3d nominal_com_ = Eigen::Vector3d::Zero();
 
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;
