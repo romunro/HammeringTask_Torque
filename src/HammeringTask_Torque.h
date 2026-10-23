@@ -39,6 +39,7 @@ public:
   void apply_parameters();
   void add_logs();
   void addToGUI();
+  void export_impact_prediction_data(const std::string & custom_path = "");
 
   int get_dof(const std::string & jname) const;
   double compute_effective_mass_with_mbc(rbd::MultiBodyConfig mbc, 
