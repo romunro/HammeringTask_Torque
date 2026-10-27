@@ -497,3 +497,131 @@ double HammeringTask_Torque::compute_effective_mass_d_with_mbc(
       linear_jacobian * Mi * M_d * Mi * linear_jacobian.transpose() +
       linear_jacobian * Mi * linear_jacobiand.transpose()) * normal_vector) * eff_mass * eff_mass;
 }
+
+void HammeringTask_Torque::export_impact_prediction_data(const std::string & custom_path)
+{
+  std::string file_path = custom_path.empty() ? "/tmp/impact_prediction_data.json" : custom_path;
+  mc_rtc::log::info("[HammeringTask_Torque] Exporting impact data for offline Task 1 model to: {}", file_path);
+
+  const auto & rob = robot();
+  const auto & mbc = rob.mbc();
+  const auto & mb = rob.mb();
+  const Eigen::Index N = mb.nrDof();
+  const Eigen::Index n = N - 6;
+
+  // 1. Robot rigid-body mass matrix M_robot (N x N)
+  rbd::ForwardDynamics fd(mb);
+  fd.computeH(mb, mbc);
+  Eigen::MatrixXd M_robot = fd.H();
+
+  // 2. Supporting floor contact Jacobian J_c for feet
+  std::vector<std::string> contact_surfaces = {"LeftFoot", "RightFoot"};
+  Eigen::MatrixXd J_c = Eigen::MatrixXd::Zero(6 * contact_surfaces.size(), N);
+  for(size_t i = 0; i < contact_surfaces.size(); ++i)
+  {
+    if(rob.hasSurface(contact_surfaces[i]))
+    {
+      const auto & surf = rob.surface(contact_surfaces[i]);
+      rbd::Jacobian c_jac(mb, surf.bodyName());
+      Eigen::MatrixXd J_full(6, N);
+      c_jac.fullJacobian(mb, c_jac.jacobian(mb, mbc), J_full);
+      J_c.middleRows(i * 6, 6) = J_full;
+    }
+  }
+
+  // 3. Extract actuated joint state, reflected rotor inertias J_m, q0, and v_pre
+  std::vector<std::string> actuated_joint_names(n);
+  Eigen::VectorXd J_m = Eigen::VectorXd::Zero(n);
+  Eigen::VectorXd q0 = Eigen::VectorXd::Zero(n);
+  Eigen::VectorXd v_pre = Eigen::VectorXd::Zero(N);
+
+  const auto & b_vel = mbc.bodyVelW[0];
+  v_pre.segment<3>(0) = b_vel.angular();
+  v_pre.segment<3>(3) = b_vel.linear();
+
+  for(int jIdx = 1; jIdx < mb.nrJoints(); ++jIdx)
+  {
+    const auto & j = mb.joint(jIdx);
+    for(int d = 0; d < j.dof(); ++d)
+    {
+      int fullDof = mb.jointPosInDof(jIdx) + d;
+      int dofIdx = fullDof - 6;
+      if(dofIdx >= 0 && dofIdx < n)
+      {
+        actuated_joint_names[dofIdx] = (j.dof() == 1) ? j.name() : (j.name() + "_" + std::to_string(d));
+
+        // Reflected rotor inertia J_m = Ir * kr^2 (armature)
+        double Ir = j.rotorInertia();
+        double kr = j.gearRatio();
+        double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
+        J_m(dofIdx) = (J_refl > 0.0) ? J_refl : 0.05; // default fallback if unpopulated in URDF
+
+        if(mbc.alpha[jIdx].size() > static_cast<size_t>(d))
+        {
+          v_pre(fullDof) = mbc.alpha[jIdx][d];
+        }
+
+        if(mbc.q[jIdx].size() > static_cast<size_t>(d))
+        {
+          q0(dofIdx) = mbc.q[jIdx][d];
+        }
+      }
+    }
+  }
+
+  // 4. Impact normal Jacobian and post-impact velocity v_post
+  rbd::Jacobian hammer_jac(mb, params_.hammer_head_frame);
+  Eigen::MatrixXd J_hammer_full(6, N);
+  hammer_jac.fullJacobian(mb, hammer_jac.jacobian(mb, mbc), J_hammer_full);
+  Eigen::MatrixXd J_lin = J_hammer_full.bottomRows(3);
+  Eigen::VectorXd J_n = nail_normal_vector_world_frame.transpose() * J_lin;
+
+  double c_res = params_.impulse.c_res;
+  double v_normal_pre = J_n.dot(v_pre);
+
+  // Bilateral constrained collision impulse
+  Eigen::MatrixXd A_imp = Eigen::MatrixXd::Zero(N + J_c.rows() + 1, N + J_c.rows() + 1);
+  A_imp.block(0, 0, N, N) = M_robot;
+  A_imp.block(0, N, N, J_c.rows()) = J_c.transpose();
+  A_imp.block(0, N + J_c.rows(), N, 1) = J_n;
+  A_imp.block(N, 0, J_c.rows(), N) = J_c;
+  A_imp.block(N + J_c.rows(), 0, 1, N) = J_n.transpose();
+
+  Eigen::VectorXd b_imp = Eigen::VectorXd::Zero(N + J_c.rows() + 1);
+  b_imp(N + J_c.rows()) = -(1.0 + c_res) * v_normal_pre;
+
+  Eigen::VectorXd sol = A_imp.colPivHouseholderQr().solve(b_imp);
+  Eigen::VectorXd Delta_v = sol.head(N);
+  Eigen::VectorXd v_post = v_pre + Delta_v;
+
+  // 5. Save to JSON using mc_rtc::Configuration
+  mc_rtc::Configuration data;
+  data.add("robot_name", rob.name());
+  data.add("time", total_time_elapsed);
+  data.add("number_of_hits", number_of_hits);
+  data.add("total_dofs", N);
+  data.add("actuated_dofs", n);
+  data.add("joint_names", actuated_joint_names);
+  data.add("ref_joint_order", rob.module().ref_joint_order());
+
+  data.add("M_robot", M_robot);
+  data.add("J_c", J_c);
+  data.add("J_m", J_m);
+  data.add("v_pre", v_pre);
+  data.add("v_post", v_post);
+  data.add("q0", q0);
+  data.add("nail_normal", nail_normal_vector_world_frame);
+  data.add("c_res", c_res);
+  data.add("v_normal_pre", v_normal_pre);
+
+  double hand_force = rob.hasForceSensor("LeftHandForceSensor") ?
+      rob.forceSensor("LeftHandForceSensor").force().norm() : 0.0;
+  data.add("hand_force", hand_force);
+  data.add("hammer_head_pos", rob.frame(params_.hammer_head_frame).position().translation());
+  data.add("floating_base_pos", rob.posW().translation());
+  Eigen::Quaterniond q_base(rob.posW().rotation().transpose());
+  data.add("floating_base_quat", std::vector<double>{q_base.w(), q_base.x(), q_base.y(), q_base.z()});
+
+  data.save(file_path);
+  mc_rtc::log::success("[HammeringTask_Torque] Successfully saved impact prediction inputs to {}", file_path);
+}
