@@ -14,6 +14,8 @@ if(NOT TARGET mc_rtc::mc_control)
   find_package(mc_rtc REQUIRED)
 endif()
 
+set(IMPACT_MODEL_DIR "/home/ronan/Projects/side_projects/impact_model" CACHE PATH "Path to impact_model project")
+
 add_subdirectory(src)
 
 set(AROBASE "@")

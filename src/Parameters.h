@@ -89,6 +89,15 @@ struct ImpulseParams
   double filter_cutoff_frequency = 5.0;
 };
 
+struct PeakTorqueCBFParams
+{
+  bool enable = false;
+  double gamma = 25.0;                   // CBF convergence rate parameter
+  double torque_limit_multiplier = 0.85; // 85% of URDF tu to protect gearboxes
+  double update_frequency = 50.0;        // Background worker frequency in Hz
+  std::string friction_cfg_path = "/home/ronan/Projects/side_projects/impact_model/config/default_friction_params.json";
+};
+
 struct ImpactDetectionParams
 {
   double nail_force_threshold = 100.0;
@@ -141,6 +150,7 @@ struct ControllerParams
   TrajectoryParams trajectory;
   VectorOrientationParams vector_orientation;
   ImpulseParams impulse;
+  PeakTorqueCBFParams peak_torque;
   ImpactDetectionParams impact;
   FrictionParams friction;
   RetractParams retract;

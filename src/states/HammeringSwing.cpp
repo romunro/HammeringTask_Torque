@@ -98,8 +98,24 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   vector_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(vector_orientation_task_);
 
-  // 4. Impulse constraint instantiation
-  if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
+  // 4. Impulse / Peak torque constraint instantiation
+  if(ctl.params_.peak_torque.enable)
+  {
+    ctl.peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(
+        ctl.robot(),
+        ctl.params_.hammer_head_frame,
+        ctl.nail_normal_vector_world_frame,
+        ctl.params_.peak_torque.gamma,
+        ctl.params_.peak_torque.torque_limit_multiplier,
+        ctl.params_.peak_torque.update_frequency,
+        ctl.params_.impulse.c_res,
+        ctl.params_.peak_torque.friction_cfg_path);
+    mc_rtc::log::info("[HammeringSwing] Analytical PeakTorqueConstraint created (gamma={}, limit_multiplier={}, freq={} Hz).",
+                      ctl.params_.peak_torque.gamma,
+                      ctl.params_.peak_torque.torque_limit_multiplier,
+                      ctl.params_.peak_torque.update_frequency);
+  }
+  else if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
   {
     ctl.impulseConstraint = std::make_unique<mc_solver::ImpulseConstraint>(
         bspline_task_, ctl.robots(), ctl.robot().robotIndex(),
@@ -109,6 +125,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
         ctl.params_.impulse.limit_multiplier, ctl.logger(),
         ctl.params_.impulse.tau_high_multiplier, ctl.params_.impulse.K,
         &ctl.params_.impulse.activation_height);
+    ctl.impulseConstraint->filterCutoffPeriod(ctl.filter_cutoff_period_);
     mc_rtc::log::info("[HammeringSwing] Linear impulsive torque constraint created.");
   }
   else
@@ -119,9 +136,9 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
         ctl.params_.impulse.lambda_high, ctl.params_.impulse.lambda_low,
         ctl.params_.impulse.delta_t, ctl.params_.impulse.c_res,
         ctl.params_.impulse.limit_multiplier, ctl.logger());
+    ctl.impulseConstraint->filterCutoffPeriod(ctl.filter_cutoff_period_);
     mc_rtc::log::info("[HammeringSwing] Constant impulsive torque constraint created.");
   }
-  ctl.impulseConstraint->filterCutoffPeriod(ctl.filter_cutoff_period_);
 
   add_logs(ctl_);
 }
@@ -142,18 +159,33 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   ctl.projected_momentum_of_hammer_tip = ctl.effective_mass * ctl.hammer_tip_actual_velocity_vector.dot(ctl.nail_normal_vector_world_frame);
   ctl.bspline_tracking_error = ctl.hammer_tip_actual_position_vector - ctl.hammer_tip_reference_position_vector;
 
-  // Activate impulse constraint on the downswing when reference velocity points along the nail normal
-  if(ctl.hammer_tip_reference_velocity_vector.dot(ctl.nail_normal_vector_world_frame) <= 0.0 && !ctl.impulsive_constraint_flag)
+  // Activate constraint on the downswing when reference velocity points along the nail normal
+  if(ctl.hammer_tip_reference_velocity_vector.dot(ctl.nail_normal_vector_world_frame) <= 0.0)
   {
-    ctl.impulsive_constraint_flag = true;
-    if(ctl.params_.impulse.activation_height <= 0.0)
+    if(ctl.params_.peak_torque.enable && !ctl.peak_torque_cbf_active)
     {
-      ctl.params_.impulse.activation_height = (ctl.robot().frame(ctl.params_.hammer_head_frame).position().translation() -
-                                               bspline_task_->target().translation()).norm();
+      ctl.peak_torque_cbf_active = true;
+      if(ctl.peakTorqueConstraint)
+      {
+        ctl.solver().addConstraintSet(ctl.peakTorqueConstraint);
+        mc_rtc::log::info("[HammeringSwing] Downswing detected, added PeakTorqueConstraint to TVM solver.");
+      }
     }
-    ctl.solver().addConstraintSet(ctl.impulseConstraint);
-    mc_rtc::log::info("[HammeringSwing] Downswing detected, added impulse constraint to solver. Activation height = {}",
-                      ctl.params_.impulse.activation_height);
+    else if(!ctl.params_.peak_torque.enable && !ctl.impulsive_constraint_flag)
+    {
+      ctl.impulsive_constraint_flag = true;
+      if(ctl.params_.impulse.activation_height <= 0.0)
+      {
+        ctl.params_.impulse.activation_height = (ctl.robot().frame(ctl.params_.hammer_head_frame).position().translation() -
+                                                 bspline_task_->target().translation()).norm();
+      }
+      if(ctl.impulseConstraint)
+      {
+        ctl.solver().addConstraintSet(ctl.impulseConstraint);
+        mc_rtc::log::info("[HammeringSwing] Downswing detected, added impulse constraint to solver. Activation height = {}",
+                          ctl.params_.impulse.activation_height);
+      }
+    }
   }
 
   Eigen::Matrix3d current_rot = ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation();
@@ -264,9 +296,22 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   ctl.bspline_active_ = false;
   ctl.trajectories_executed++;
 
+  if(ctl.peakTorqueConstraint)
+  {
+    if(ctl.peak_torque_cbf_active)
+    {
+      ctl.solver().removeConstraintSet(*ctl.peakTorqueConstraint);
+    }
+    ctl.peakTorqueConstraint.reset();
+  }
+  ctl.peak_torque_cbf_active = false;
+
   if(ctl.impulseConstraint)
   {
-    ctl.solver().removeConstraintSet(*ctl.impulseConstraint);
+    if(ctl.impulsive_constraint_flag)
+    {
+      ctl.solver().removeConstraintSet(*ctl.impulseConstraint);
+    }
     ctl.impulseConstraint.reset();
   }
   ctl.impulsive_constraint_flag = false;

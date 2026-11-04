@@ -102,10 +102,46 @@ void HammeringTask_Torque::addToGUI()
       [this](double val) { params_.impact.sensor_force_threshold = val; })
   );
 
+  // 2b. Peak Torque CBF Constraint configuration
+  this->gui()->addElement({"Hammering task", "Peak Torque CBF"},
+    mc_rtc::gui::Checkbox("Enable Analytical Peak Torque CBF",
+      [this]() { return params_.peak_torque.enable; },
+      [this]() { params_.peak_torque.enable = !params_.peak_torque.enable; }),
+    mc_rtc::gui::NumberInput("CBF Gamma (Convergence Rate)",
+      [this]() { return params_.peak_torque.gamma; },
+      [this](double val) {
+        params_.peak_torque.gamma = val;
+        if(peakTorqueConstraint && peakTorqueConstraint->function())
+        {
+          peakTorqueConstraint->function()->gamma(val);
+        }
+      }),
+    mc_rtc::gui::NumberInput("Torque Limit Multiplier",
+      [this]() { return params_.peak_torque.torque_limit_multiplier; },
+      [this](double val) {
+        params_.peak_torque.torque_limit_multiplier = val;
+        if(peakTorqueConstraint && peakTorqueConstraint->function())
+        {
+          peakTorqueConstraint->function()->limitMultiplier(val);
+        }
+      }),
+    mc_rtc::gui::NumberInput("Worker Frequency [Hz]",
+      [this]() { return params_.peak_torque.update_frequency; },
+      [this](double val) { params_.peak_torque.update_frequency = val; }),
+    mc_rtc::gui::Label("CBF Active", [this]() -> bool { return peak_torque_cbf_active; }),
+    mc_rtc::gui::Label("Worker Solve Time [ms]", [this]() -> double {
+      return peakTorqueConstraint ? peakTorqueConstraint->lastSolveTimeMs() : 0.0;
+    }),
+    mc_rtc::gui::Label("Buffer Updates", [this]() -> uint64_t {
+      return peakTorqueConstraint ? peakTorqueConstraint->updateSeq() : 0;
+    })
+  );
+
   // 3. Controller Status & Controls
   this->gui()->addElement({"Hammering task", "Status"},
     mc_rtc::gui::Label("Impact detected", [this]() -> bool { return impact_detected; }),
     mc_rtc::gui::Label("Impulse constraint active", [this]() -> bool { return impulsive_constraint_flag; }),
+    mc_rtc::gui::Label("Peak torque CBF active", [this]() -> bool { return peak_torque_cbf_active; }),
     mc_rtc::gui::Label("Completed trajectories", [this]() { return trajectories_executed; }),
     mc_rtc::gui::Label("Number of hits", [this]() { return number_of_hits; })
   );

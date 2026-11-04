@@ -88,6 +88,16 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(hc.has("filter_cutoff_frequency")) hc("filter_cutoff_frequency", impulse.filter_cutoff_frequency);
   }
 
+  if(gp.has("peak_torque_cbf"))
+  {
+    auto pt = gp("peak_torque_cbf");
+    if(pt.has("enable")) pt("enable", peak_torque.enable);
+    if(pt.has("gamma")) pt("gamma", peak_torque.gamma);
+    if(pt.has("torque_limit_multiplier")) pt("torque_limit_multiplier", peak_torque.torque_limit_multiplier);
+    if(pt.has("update_frequency")) pt("update_frequency", peak_torque.update_frequency);
+    if(pt.has("friction_cfg_path")) pt("friction_cfg_path", peak_torque.friction_cfg_path);
+  }
+
   std::string robot_key = "hrp5_p";
   if(config.has(robot_key) && config(robot_key).has("posture"))
   {

@@ -119,6 +119,37 @@ void HammeringTask_Torque::add_logs()
       return (tau_imp_true_force.size() > dof) ? tau_imp_true_force(dof) : 0.0;
     });
 
+    // 2b. Analytical Peak Torque CBF Constraint entries (predicted, limit, margin)
+    int actDof = dof - 6;
+    if(actDof >= 0 && actDof < 35)
+    {
+      std::string p_peak_tau = fmt::format("Constraints_PeakTorque_{:02d}_{}", actDof, jname);
+      logger().addLogEntry(p_peak_tau + "_predicted", this, [this, actDof]() {
+        if(peakTorqueConstraint && peak_torque_cbf_active)
+        {
+          const auto & p = peakTorqueConstraint->predictedPeakTorques();
+          return (p.size() > actDof) ? p(actDof) : 0.0;
+        }
+        return 0.0;
+      });
+      logger().addLogEntry(p_peak_tau + "_limit", this, [this, actDof]() {
+        if(peakTorqueConstraint && peak_torque_cbf_active)
+        {
+          const auto & lim = peakTorqueConstraint->torqueLimits();
+          return (lim.size() > actDof) ? lim(actDof) : 0.0;
+        }
+        return 0.0;
+      });
+      logger().addLogEntry(p_peak_tau + "_margin", this, [this, actDof]() {
+        if(peakTorqueConstraint && peak_torque_cbf_active)
+        {
+          const auto & m = peakTorqueConstraint->cbfMargins();
+          return (m.size() > actDof) ? m(actDof) : 0.0;
+        }
+        return 0.0;
+      });
+    }
+
     // 3. Robot Joint Torque Limits Constraint Set (actual, lower, upper)
     std::string p_joint_tau = fmt::format("Constraints_JointTorque_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_joint_tau + "_actual", this, [this, jIndex]() {
@@ -263,6 +294,13 @@ void HammeringTask_Torque::add_logs()
   }
 
   logger().addLogEntry("friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
+  logger().addLogEntry("peak_torque_cbf_active", this, [this]() { return peak_torque_cbf_active; });
+  logger().addLogEntry("peak_torque_cbf_worker_solve_ms", this, [this]() {
+    return peakTorqueConstraint ? peakTorqueConstraint->lastSolveTimeMs() : 0.0;
+  });
+  logger().addLogEntry("peak_torque_cbf_buffer_seq", this, [this]() {
+    return peakTorqueConstraint ? peakTorqueConstraint->updateSeq() : 0;
+  });
   logger().addLogEntry("com_eval_norm", this, [&, this]() { return com_eval_norm; });
   logger().addLogEntry("pelvis_eval_norm", this, [&, this]() { return pelvis_eval_norm; });
   logger().addLogEntry("torso_eval_norm", this, [&, this]() { return torso_eval_norm; });

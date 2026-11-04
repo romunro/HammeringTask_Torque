@@ -7,6 +7,7 @@
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
 #include <mc_solver/ImpulseConstraint.h>
+#include "PeakTorqueConstraint.h"
 #include <mc_tasks/PostureTask.h>
 #include <ndcurves/curve_constraint.h>
 
@@ -127,6 +128,8 @@ public:
   // Solver constraints & tasks
   std::unique_ptr<mc_solver::DynamicsConstraint> dynamicsConstraint;
   std::unique_ptr<mc_solver::ImpulseConstraint> impulseConstraint;
+  std::unique_ptr<mc_solver::PeakTorqueConstraint> peakTorqueConstraint;
+  bool peak_torque_cbf_active = false;
   std::unique_ptr<mc_solver::ContactConstraint> contactConstraintSet;
   std::shared_ptr<mc_tasks::lipm_stabilizer::StabilizerTask> stabilizerTask;
   mc_rbdyn::lipm_stabilizer::StabilizerConfiguration stabiConf;
