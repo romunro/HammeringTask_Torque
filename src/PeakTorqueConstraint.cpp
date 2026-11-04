@@ -1,5 +1,7 @@
 #include "PeakTorqueConstraint.h"
+#include <mc_tvm/RobotFrame.h>
 #include <RBDyn/Jacobian.h>
+#include <RBDyn/FA.h>
 #include <fstream>
 #include <chrono>
 
@@ -163,8 +165,10 @@ void PeakTorqueConstraint::update(mc_solver::QPSolver &)
     }
   }
 
-  // 3. Mass matrix from TVM robot cache
-  in.M_robot = robot_.tvmRobot().H();
+  // 3. Mass matrix computed directly from multibody configuration
+  rbd::ForwardDynamics fd(robot_.mb());
+  fd.computeH(robot_.mb(), robot_.mbc());
+  in.M_robot = fd.H();
 
   // 4. Bilateral foot contact Jacobians (LeftFoot, RightFoot)
   std::vector<std::string> contact_surfaces = {"LeftFoot", "RightFoot"};
@@ -184,7 +188,8 @@ void PeakTorqueConstraint::update(mc_solver::QPSolver &)
   // 5. Impact normal Jacobian
   if (robot_.hasFrame(hammer_frame_))
   {
-    rbd::Jacobian hammer_jac(mb, hammer_frame_);
+    const auto & frame = robot_.frame(hammer_frame_);
+    auto hammer_jac = frame.tvm_frame().rbdJacobian();
     Eigen::MatrixXd J_h(6, total_dofs_);
     hammer_jac.fullJacobian(mb, hammer_jac.jacobian(mb, mbc), J_h);
     Eigen::MatrixXd J_lin = J_h.bottomRows(3);
@@ -204,6 +209,7 @@ void PeakTorqueConstraint::update(mc_solver::QPSolver &)
     std::lock_guard<std::mutex> lock(input_mutex_);
     input_snapshot_ = std::move(in);
   }
+  cv_.notify_one();
 }
 
 void PeakTorqueConstraint::startWorker()
@@ -243,6 +249,8 @@ void PeakTorqueConstraint::workerLoop()
 
     if (in.has_data && in.v_pre.size() == total_dofs_ && in.M_robot.rows() == total_dofs_ && in.J_c.rows() > 0)
     {
+      mc_rtc::log::info("[PeakTorqueConstraint] Worker running sensitivity solve: J_c rows={}, J_n norm={:.3f}, v_pre norm={:.3f}",
+                        in.J_c.rows(), in.J_n.norm(), in.v_pre.norm());
       try
       {
         auto t_solve_start = std::chrono::high_resolution_clock::now();
@@ -298,7 +306,7 @@ void PeakTorqueConstraint::workerLoop()
       }
       catch (const std::exception & e)
       {
-        // On singular matrix or edge case, keep previous buffer
+        mc_rtc::log::warning("[PeakTorqueConstraint] Worker exception: {}", e.what());
       }
     }
 

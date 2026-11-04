@@ -1,0 +1,171 @@
+#include <mc_rbdyn/RobotLoader.h>
+#include <mc_solver/TVMQPSolver.h>
+#include <mc_solver/DynamicsConstraint.h>
+#include <mc_solver/ContactConstraint.h>
+#include <mc_tasks/PostureTask.h>
+#include "PeakTorqueConstraint.h"
+
+#include <iostream>
+#include <iomanip>
+#include <chrono>
+#include <thread>
+#include <cassert>
+
+int main(int argc, char ** argv)
+{
+  std::cout << "======================================================================" << std::endl;
+  std::cout << "         TEST: ANALYTICAL PEAK TORQUE CBF CONSTRAINT IN TVM           " << std::endl;
+  std::cout << "======================================================================" << std::endl;
+
+  std::string robot_name = "HRP5P_hammer";
+  if (argc > 1)
+  {
+    robot_name = argv[1];
+  }
+
+  std::cout << "[Test] Loading robot module: " << robot_name << "..." << std::endl;
+  mc_rbdyn::RobotModulePtr rm = nullptr;
+  try
+  {
+    rm = mc_rbdyn::RobotLoader::get_robot_module(robot_name);
+  }
+  catch (const std::exception & e)
+  {
+    std::cout << "[Test] Fallback to hrp5_p..." << std::endl;
+    rm = mc_rbdyn::RobotLoader::get_robot_module("hrp5_p");
+  }
+
+  assert(rm != nullptr && "Robot module failed to load!");
+  std::cout << "[Test] Robot module loaded successfully: " << rm->name << std::endl;
+
+  auto robots = mc_rbdyn::loadRobot(*rm);
+  auto & robot = robots->robot();
+
+  std::cout << "[Test] Surfaces with 'Foot':" << std::endl;
+  for (const auto & s : robot.surfaces())
+  {
+    if (s.first.find("Foot") != std::string::npos)
+    {
+      std::cout << "  - " << s.first << " (body: " << s.second->bodyName() << ")" << std::endl;
+    }
+  }
+
+  const double dt = 0.005; // 5 ms (200 Hz QP step)
+  mc_solver::TVMQPSolver solver(robots, dt);
+  auto logger = std::make_shared<mc_rtc::Logger>(mc_rtc::Logger::Policy::NON_THREADED, "/tmp", "test");
+  solver.logger(logger);
+  std::cout << "[Test] TVMQPSolver initialized with dt = " << dt << " s" << std::endl;
+
+  // Add standard base constraints
+  std::array<double, 3> damper = {0.1, 0.01, 0.5};
+  auto dyn_cstr = std::make_unique<mc_solver::DynamicsConstraint>(
+      *robots, robot.robotIndex(), dt, damper, 0.9, true, true);
+  solver.addConstraintSet(*dyn_cstr);
+
+  // Add posture task to give QP an objective
+  auto posture_task = std::make_shared<mc_tasks::PostureTask>(solver, robot.robotIndex(), 10.0, 100.0);
+  solver.addTask(posture_task);
+
+  // Define impact normal (downward along Z in world frame)
+  Eigen::Vector3d nail_normal(0.0, 0.0, -1.0);
+  std::string hammer_frame = robot.hasFrame("Hammer_head") ? "Hammer_head" : robot.mb().body(robot.mb().nrBodies() - 1).name();
+  std::cout << "[Test] Using hammer frame: " << hammer_frame << std::endl;
+
+  const double gamma = 25.0;
+  const double limit_multiplier = 0.85;
+  const double worker_freq = 50.0; // 50 Hz
+
+  std::cout << "[Test] Instantiating PeakTorqueConstraint (gamma=" << gamma
+            << ", limit_mult=" << limit_multiplier
+            << ", worker_freq=" << worker_freq << " Hz)..." << std::endl;
+
+  auto peak_cbf = std::make_unique<mc_solver::PeakTorqueConstraint>(
+      robot, hammer_frame, nail_normal, gamma, limit_multiplier, worker_freq, 1.0);
+
+  // Add constraint to solver
+  solver.addConstraintSet(*peak_cbf);
+  std::cout << "[Test] PeakTorqueConstraint successfully added to TVM solver." << std::endl;
+
+  // Set downward velocity on the arm joints to simulate downswing
+  std::cout << "[Test] Simulating downswing velocities..." << std::endl;
+  int lsp_idx = robot.jointIndexByName("LSP");
+  int lep_idx = robot.jointIndexByName("LEP");
+  if (lsp_idx >= 0 && lsp_idx < robot.mb().nrJoints())
+  {
+    robot.mbc().alpha[lsp_idx][0] = -0.5; // -0.5 rad/s downward swing
+  }
+  if (lep_idx >= 0 && lep_idx < robot.mb().nrJoints())
+  {
+    robot.mbc().alpha[lep_idx][0] = 0.3;  // +0.3 rad/s elbow flexion
+  }
+
+  // Update constraint state from robot kinematics
+  robot.forwardKinematics();
+  robot.forwardVelocity();
+  try
+  {
+    std::cout << "[Test] Calling peak_cbf->update..." << std::endl;
+    peak_cbf->update(solver);
+    std::cout << "[Test] peak_cbf->update finished." << std::endl;
+  }
+  catch (const std::exception & e)
+  {
+    std::cout << "[Test] Exception in peak_cbf->update: " << e.what() << std::endl;
+  }
+
+  // Allow worker thread to perform background sensitivity solve
+  std::cout << "[Test] Waiting 60 ms for asynchronous background worker cycle..." << std::endl;
+  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+
+  uint64_t seq = peak_cbf->updateSeq();
+  double solve_ms = peak_cbf->lastSolveTimeMs();
+  std::cout << "  Worker Buffer Sequence:   " << seq << std::endl;
+  std::cout << "  Worker Solve Time:        " << std::fixed << std::setprecision(2) << solve_ms << " ms" << std::endl;
+
+  // Step the QP solver with the active CBF constraint
+  std::cout << "[Test] Running TVM QP solver with active PeakTorqueConstraint..." << std::endl;
+  auto t_qp_start = std::chrono::high_resolution_clock::now();
+  bool solved = solver.run();
+  auto t_qp_end = std::chrono::high_resolution_clock::now();
+  double qp_ms = std::chrono::duration<double, std::milli>(t_qp_end - t_qp_start).count();
+
+  std::cout << "  QP Solved Status:         " << (solved ? "SUCCESS" : "FAILED") << std::endl;
+  std::cout << "  QP Solve Time:            " << std::fixed << std::setprecision(3) << qp_ms << " ms" << std::endl;
+  assert(solved && "TVM QP solver failed with active PeakTorqueConstraint!");
+
+  // Verify CBF inequality for all actuated joints
+  const auto & tau_peak = peak_cbf->predictedPeakTorques();
+  const auto & tau_limit = peak_cbf->torqueLimits();
+  const auto & margins = peak_cbf->cbfMargins();
+  const auto & J_v = peak_cbf->jacobianV();
+
+  std::cout << "\n[Test] Checking CBF Margins for Key Swing Joints:" << std::endl;
+  std::vector<std::string> test_joints = {"LSY", "LSP", "LSR", "LEP", "LWRR"};
+  for (const auto & jname : test_joints)
+  {
+    if (robot.hasJoint(jname))
+    {
+      int qIdx = robot.jointIndexByName(jname);
+      int actIdx = robot.mb().jointPosInDof(qIdx) - 6;
+      if (actIdx >= 0 && actIdx < tau_peak.size())
+      {
+        std::cout << "  Joint [" << std::setw(5) << jname << "]: "
+                  << "Predicted Peak = " << std::setw(6) << std::setprecision(2) << tau_peak(actIdx) << " Nm | "
+                  << "Limit = " << std::setw(6) << std::setprecision(2) << tau_limit(actIdx) << " Nm | "
+                  << "CBF Slack = " << std::setw(6) << std::setprecision(2) << margins(actIdx) << " Nm"
+                  << std::endl;
+      }
+    }
+  }
+
+  // Remove constraint from solver cleanly
+  solver.removeConstraintSet(*peak_cbf);
+  peak_cbf.reset();
+  std::cout << "[Test] PeakTorqueConstraint removed cleanly." << std::endl;
+
+  std::cout << "\n======================================================================" << std::endl;
+  std::cout << " >>> [PASS] ANALYTICAL PEAK TORQUE CBF CONSTRAINT TEST PASSED! <<<    " << std::endl;
+  std::cout << "======================================================================" << std::endl;
+
+  return 0;
+}

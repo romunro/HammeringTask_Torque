@@ -38,4 +38,7 @@ find_package(ament_cmake REQUIRED)
 target_link_libraries(${PROJECT_NAME}_controller PUBLIC ${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC mc_rtc::mc_rtc_ros ${catkin_LIBRARIES})
 
+add_executable(test_peak_torque_cbf ${CMAKE_CURRENT_SOURCE_DIR}/../test/test_peak_torque_cbf.cpp)
+target_link_libraries(test_peak_torque_cbf PRIVATE ${PROJECT_NAME})
+
 add_subdirectory(states)
