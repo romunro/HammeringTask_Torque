@@ -10,6 +10,12 @@
 
 void HammeringTask_Torque::addToGUI()
 {
+  this->gui()->addElement({"Hammering task"},
+    mc_rtc::gui::Button("Export Impact Data (Task 1)", [this]() {
+      export_impact_prediction_data();
+    })
+  );
+
   // 0. Debug visualizations
   this->gui()->addElement({"Hammering task", "Debug"},
     mc_rtc::gui::Transform("Hammer_head Frame (Control)",

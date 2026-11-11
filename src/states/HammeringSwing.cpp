@@ -256,6 +256,7 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   {
     ctl.number_of_hits++;
     mc_rtc::log::info("[HammeringSwing] Impact detected! (Force: {} N, Hit count: {})", hand_force, ctl.number_of_hits);
+    ctl.export_impact_prediction_data();
     output("STOP");
     return true;
   }
