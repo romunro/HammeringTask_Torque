@@ -60,7 +60,7 @@ PeakTorqueConstraint::PeakTorqueConstraint(
   // Default initialize buffers
   for (auto & b : *buffers_)
   {
-    b.J_v = Eigen::MatrixXd::Zero(actuated_dofs_, actuated_dofs_);
+    b.J_v = Eigen::MatrixXd::Zero(actuated_dofs_, total_dofs_);
     b.tau_r_peak = Eigen::VectorXd::Zero(actuated_dofs_);
     b.seq = 0;
   }

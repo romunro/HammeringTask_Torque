@@ -139,6 +139,11 @@ int main(int argc, char ** argv)
   const auto & margins = peak_cbf->cbfMargins();
   const auto & J_v = peak_cbf->jacobianV();
 
+  std::cout << "  Jacobian J_v Size:        " << J_v.rows() << " x " << J_v.cols()
+            << " (expected " << robot.mb().nrDof() - 6 << " x " << robot.mb().nrDof() << ")" << std::endl;
+  assert(J_v.rows() == robot.mb().nrDof() - 6 && "Unexpected J_v row dimension!");
+  assert(J_v.cols() == robot.mb().nrDof() && "Unexpected J_v column dimension (should be full generalized dim N=41)!");
+
   std::cout << "\n[Test] Checking CBF Margins for Key Swing Joints:" << std::endl;
   std::vector<std::string> test_joints = {"LSY", "LSP", "LSR", "LEP", "LWRR"};
   for (const auto & jname : test_joints)

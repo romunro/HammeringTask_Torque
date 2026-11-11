@@ -16,17 +16,18 @@ namespace mc_tvm
  */
 struct PeakTorqueBuffer
 {
-  Eigen::MatrixXd J_v = Eigen::MatrixXd::Zero(35, 35);        ///< (35 x 35) pre-impact velocity sensitivity
+  Eigen::MatrixXd J_v = Eigen::MatrixXd::Zero(35, 41);        ///< (35 x 41) full pre-impact velocity sensitivity (floating-base + actuated)
   Eigen::VectorXd tau_r_peak = Eigen::VectorXd::Zero(35);     ///< (35 x 1) predicted peak absolute reaction torques [Nm]
   uint64_t seq = 0;
 };
 
 /**
  * @brief TVM LinearFunction enforcing Control Barrier Function (CBF) on predicted peak impact torques:
- *        J_v * alphaD_act <= gamma * (tau_limit - T_max(v))
+ *        J_v * alphaD <= gamma * (tau_limit - tau_r_peak(v))
  *
  * Implemented as a LinearFunction f(alphaD) = J_full * alphaD + b <= 0,
- * where J_full = [0_(35x6), J_v_(35x35)] and b_i = -gamma * (tau_limit_i - T_max_i).
+ * where J_full = J_v in R^(35 x 41) directly mapping to the full robot acceleration alphaD in R^41,
+ * and b_i = -gamma * (tau_limit_i - tau_r_peak_i).
  */
 class PeakTorqueFunction : public tvm::function::abstract::LinearFunction
 {
@@ -67,7 +68,7 @@ private:
   std::shared_ptr<const std::atomic<int>> read_idx_;
 
   Eigen::MatrixXd J_full_;          // (35 x 41)
-  Eigen::MatrixXd J_v_;             // (35 x 35)
+  Eigen::MatrixXd J_v_;             // (35 x 41) full pre-impact sensitivity or (35 x 35) fallback
   Eigen::VectorXd tau_limit_;       // (35 x 1)
   Eigen::VectorXd tau_r_peak_;      // (35 x 1)
   Eigen::VectorXd cbf_margin_;      // (35 x 1)

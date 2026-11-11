@@ -30,7 +30,7 @@ PeakTorqueFunction::PeakTorqueFunction(
   const int N = robot_.mb().nrDof();
 
   J_full_ = Eigen::MatrixXd::Zero(n, N);
-  J_v_ = Eigen::MatrixXd::Zero(n, n);
+  J_v_ = Eigen::MatrixXd::Zero(n, N);
   b_ = Eigen::VectorXd::Zero(n);
   tau_r_peak_ = Eigen::VectorXd::Zero(n);
   cbf_margin_ = Eigen::VectorXd::Zero(n);
@@ -75,14 +75,22 @@ void PeakTorqueFunction::updateJacobian()
   J_v_ = (*buffers_)[idx].J_v;
 
   const int n = robot_.mb().nrDof() - startParam_;
-  J_full_.leftCols(startParam_).setZero();
-  if (J_v_.rows() == n && J_v_.cols() == n)
+  const int N = robot_.mb().nrDof();
+
+  if (J_v_.rows() == n && J_v_.cols() == N)
   {
+    // Full pre-impact generalized velocity sensitivity J_v in R^(35 x 41)
+    J_full_ = J_v_;
+  }
+  else if (J_v_.rows() == n && J_v_.cols() == n)
+  {
+    // Fallback: actuated-only sensitivity padded with zeros for floating base
+    J_full_.leftCols(startParam_).setZero();
     J_full_.rightCols(n) = J_v_;
   }
   else
   {
-    J_full_.rightCols(n).setZero();
+    J_full_.setZero();
   }
 
   splitJacobian(J_full_, robot_.tvmRobot().alphaD());
