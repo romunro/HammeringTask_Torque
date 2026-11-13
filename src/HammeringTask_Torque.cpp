@@ -4,6 +4,8 @@
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
 #include <mc_rtc/ConfigurationHelpers.h>
+#include <mc_observers/ObserverPipeline.h>
+#include <fmt/format.h>
 #include <cmath>
 #include <algorithm>
 
@@ -495,46 +497,50 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
 
 void HammeringTask_Torque::createObserverPipelines(const mc_rtc::Configuration & config)
 {
-  if(robot().mb().joint(0).dof() == 0)
+  const auto & cfg = this->config_.has("ObserverPipelines") ? this->config_ : config;
+  if(!cfg.has("ObserverPipelines"))
   {
-    mc_rtc::Configuration filtered_config;
-    filtered_config.load(config);
-    if(filtered_config.has("ObserverPipelines"))
-    {
-      std::vector<mc_rtc::Configuration> new_pipelines;
-      auto pipelines = mc_rtc::fromVectorOrElement(filtered_config, "ObserverPipelines", std::vector<mc_rtc::Configuration>{});
-      for(auto & p : pipelines)
-      {
-        if(p.has("observers"))
-        {
-          std::vector<mc_rtc::Configuration> new_obs;
-          auto observers = mc_rtc::fromVectorOrElement(p, "observers", std::vector<mc_rtc::Configuration>{});
-          for(auto & obs : observers)
-          {
-            std::string type = obs("type", std::string(""));
-            if(type == "BodySensor")
-            {
-              std::string sensor = obs.has("config") && obs("config").has("bodySensor") ?
-                  obs("config")("bodySensor", std::string("FloatingBase")) : "FloatingBase";
-              if(!robot().hasBodySensor(sensor))
-              {
-                mc_rtc::log::info("[HammeringTask_Torque] Fixed-base robot {}: skipping BodySensor observer for missing '{}'",
-                                  robot().name(), sensor);
-                continue;
-              }
-            }
-            new_obs.push_back(obs);
-          }
-          p.add("observers", new_obs);
-        }
-        new_pipelines.push_back(p);
-      }
-      filtered_config.add("ObserverPipelines", new_pipelines);
-    }
-    mc_control::fsm::Controller::createObserverPipelines(filtered_config);
+    mc_control::fsm::Controller::createObserverPipelines(cfg);
     return;
   }
-  mc_control::fsm::Controller::createObserverPipelines(config);
+  auto pipelineConfigs = mc_rtc::fromVectorOrElement(cfg, "ObserverPipelines", std::vector<mc_rtc::Configuration>{});
+  for(const auto & pipelineConfig : pipelineConfigs)
+  {
+    observerPipelines_.emplace_back(*this);
+    auto & pipeline = observerPipelines_.back();
+    std::string name = pipelineConfig("name", std::string("ObserverPipeline"));
+    bool gui = pipelineConfig("gui", false);
+    bool log = pipelineConfig("log", true);
+    auto observersConfs = mc_rtc::fromVectorOrElement(pipelineConfig, "observers", std::vector<mc_rtc::Configuration>{});
+
+    std::string json = fmt::format("{{\"name\":\"{}\",\"gui\":{},\"log\":{},\"observers\":[",
+                                   name, gui ? "true" : "false", log ? "true" : "false");
+    bool first = true;
+    for(const auto & obs : observersConfs)
+    {
+      std::string type = obs("type", std::string(""));
+      if(type == "BodySensor")
+      {
+        std::string sensor = obs.has("config") && obs("config").has("bodySensor") ?
+            obs("config")("bodySensor", std::string("FloatingBase")) : "FloatingBase";
+        if(!robot().hasBodySensor(sensor))
+        {
+          mc_rtc::log::info("[HammeringTask_Torque] Robot {}: skipping BodySensor observer for missing '{}'",
+                            robot().name(), sensor);
+          continue;
+        }
+      }
+      if(!first) { json += ","; }
+      json += obs.dump();
+      first = false;
+    }
+    json += "]}";
+
+    auto clean_config = mc_rtc::Configuration::fromData(json);
+    pipeline.create(clean_config, timeStep);
+    if(log) { pipeline.addToLogger(logger()); }
+    if(gui) { pipeline.addToGUI(*gui()); }
+  }
 }
 
 int HammeringTask_Torque::get_dof(const std::string & jname) const
