@@ -35,6 +35,7 @@ public:
 
   bool run() override;
   void reset(const mc_control::ControllerResetData & reset_data) override;
+  void createObserverPipelines(const mc_rtc::Configuration & config) override;
 
   void load_parameters();
   void apply_parameters();

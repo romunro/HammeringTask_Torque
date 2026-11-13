@@ -3,6 +3,7 @@
 #include <RBDyn/Jacobian.h>
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
+#include <mc_rtc/ConfigurationHelpers.h>
 #include <cmath>
 #include <algorithm>
 
@@ -472,6 +473,50 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   }
 
   mc_rtc::log::info("[HammeringTask_Torque] Controller reset complete.");
+}
+
+void HammeringTask_Torque::createObserverPipelines(const mc_rtc::Configuration & config)
+{
+  if(robot().mb().joint(0).dof() == 0)
+  {
+    mc_rtc::Configuration filtered_config;
+    filtered_config.load(config);
+    if(filtered_config.has("ObserverPipelines"))
+    {
+      std::vector<mc_rtc::Configuration> new_pipelines;
+      auto pipelines = mc_rtc::fromVectorOrElement(filtered_config, "ObserverPipelines", std::vector<mc_rtc::Configuration>{});
+      for(auto & p : pipelines)
+      {
+        if(p.has("observers"))
+        {
+          std::vector<mc_rtc::Configuration> new_obs;
+          auto observers = mc_rtc::fromVectorOrElement(p, "observers", std::vector<mc_rtc::Configuration>{});
+          for(auto & obs : observers)
+          {
+            std::string type = obs("type", std::string(""));
+            if(type == "BodySensor")
+            {
+              std::string sensor = obs.has("config") && obs("config").has("bodySensor") ?
+                  obs("config")("bodySensor", std::string("FloatingBase")) : "FloatingBase";
+              if(!robot().hasBodySensor(sensor))
+              {
+                mc_rtc::log::info("[HammeringTask_Torque] Fixed-base robot {}: skipping BodySensor observer for missing '{}'",
+                                  robot().name(), sensor);
+                continue;
+              }
+            }
+            new_obs.push_back(obs);
+          }
+          p.add("observers", new_obs);
+        }
+        new_pipelines.push_back(p);
+      }
+      filtered_config.add("ObserverPipelines", new_pipelines);
+    }
+    mc_control::fsm::Controller::createObserverPipelines(filtered_config);
+    return;
+  }
+  mc_control::fsm::Controller::createObserverPipelines(config);
 }
 
 int HammeringTask_Torque::get_dof(const std::string & jname) const
