@@ -90,6 +90,16 @@ struct ImpulseParams
   double filter_cutoff_frequency = 5.0;
 };
 
+struct JointFrictionParams
+{
+  double K = 5000.0;   // Presliding elasticity [Nm/rad]
+  double B = 50.0;     // Presliding damping [Nms/rad]
+  double F_S = 2.5;    // Breakaway static friction torque [Nm]
+  double F_C = 0.4;    // Coulomb friction torque [Nm]
+  double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
+  double D = 4.5;      // Viscous damping coefficient [Nms/rad]
+};
+
 struct PeakTorqueCBFParams
 {
   bool enable = false;
@@ -106,6 +116,9 @@ struct PeakTorqueCBFParams
   double F_C = 0.4;    // Coulomb friction torque [Nm]
   double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
   double D = 4.5;      // Viscous damping coefficient [Nms/rad]
+
+  // Optional per-joint elastoplastic friction parameters (from robot module config)
+  std::map<std::string, JointFrictionParams> joint_friction;
 
   // Physical drivetrain impact torque limits per joint [Nm] (from robot module config)
   std::map<std::string, double> impact_limits;

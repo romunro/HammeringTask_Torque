@@ -116,6 +116,24 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     pt_config.v_S = ctl.params_.peak_torque.v_S;
     pt_config.D = ctl.params_.peak_torque.D;
 
+    // Per-joint elastoplastic friction parameters (from robot module configuration)
+    for(const auto & [jname, jf] : ctl.params_.peak_torque.joint_friction)
+    {
+      mc_solver::JointFrictionConfig jfc;
+      jfc.K = jf.K;
+      jfc.B = jf.B;
+      jfc.F_S = jf.F_S;
+      jfc.F_C = jf.F_C;
+      jfc.v_S = jf.v_S;
+      jfc.D = jf.D;
+      pt_config.joint_friction[jname] = jfc;
+    }
+    if(!pt_config.joint_friction.empty())
+    {
+      mc_rtc::log::info("[HammeringSwing] Loaded {} per-joint friction parameters from robot module configuration.",
+                        pt_config.joint_friction.size());
+    }
+
     // Harvest reflected rotor inertias J_m from robot description joints: J_refl = Ir * kr^2
     const auto & mb = ctl.robot().mb();
     int startParam = ctl.robot().tvmRobot().qFloatingBase() ? ctl.robot().tvmRobot().qFloatingBase()->space().tSize() : 0;

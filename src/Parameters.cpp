@@ -105,6 +105,28 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(f.has("v_S")) f("v_S", peak_torque.v_S);
       if(f.has("D")) f("D", peak_torque.D);
     }
+    if(pt.has("joint_friction"))
+    {
+      auto jf = pt("joint_friction");
+      for(const auto & key : jf.keys())
+      {
+        auto item = jf(key);
+        JointFrictionParams p;
+        p.K = peak_torque.K;
+        p.B = peak_torque.B;
+        p.F_S = peak_torque.F_S;
+        p.F_C = peak_torque.F_C;
+        p.v_S = peak_torque.v_S;
+        p.D = peak_torque.D;
+        if(item.has("K")) item("K", p.K);
+        if(item.has("B")) item("B", p.B);
+        if(item.has("F_S")) item("F_S", p.F_S);
+        if(item.has("F_C")) item("F_C", p.F_C);
+        if(item.has("v_S")) item("v_S", p.v_S);
+        if(item.has("D")) item("D", p.D);
+        peak_torque.joint_friction[key] = p;
+      }
+    }
     if(pt.has("impact_limits"))
     {
       pt("impact_limits", peak_torque.impact_limits);

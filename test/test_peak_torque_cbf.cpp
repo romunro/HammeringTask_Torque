@@ -99,6 +99,23 @@ int main(int argc, char ** argv)
     {
       hrp5_config("peak_torque_cbf")("impact_limits", config_impact_limits);
     }
+    if(hrp5_config.has("peak_torque_cbf") && hrp5_config("peak_torque_cbf").has("joint_friction"))
+    {
+      auto jf = hrp5_config("peak_torque_cbf")("joint_friction");
+      for(const auto & key : jf.keys())
+      {
+        auto item = jf(key);
+        mc_solver::JointFrictionConfig p;
+        if(item.has("K")) item("K", p.K);
+        if(item.has("B")) item("B", p.B);
+        if(item.has("F_S")) item("F_S", p.F_S);
+        if(item.has("F_C")) item("F_C", p.F_C);
+        if(item.has("v_S")) item("v_S", p.v_S);
+        if(item.has("D")) item("D", p.D);
+        pt_config.joint_friction[key] = p;
+      }
+      std::cout << "[Test] Loaded " << pt_config.joint_friction.size() << " per-joint friction parameters from robot module config." << std::endl;
+    }
   }
   catch(...) {}
 
