@@ -291,6 +291,74 @@ void HammeringTask_Torque::add_logs()
       }
       return 0.0;
     });
+
+    // 8. Joint Sensor Measured Torque & Reaction Torque Decomposition
+    std::string p_sensor_tau = fmt::format("Sensors_JointTorque_{:02d}_{}", dof, jname);
+    logger().addLogEntry(p_sensor_tau, this, [this, jIndex, jname]() {
+      if(realRobot().hasJoint(jname))
+      {
+        const auto & rjt = realRobot().mbc().jointTorque;
+        if(rjt.size() > jIndex && !rjt[jIndex].empty())
+        {
+          return rjt[jIndex][0];
+        }
+      }
+      return 0.0;
+    });
+
+    // Torque transmitted across Harmonic Drive: tau_measured - tau_cmd (net dynamic reaction torque)
+    logger().addLogEntry(fmt::format("Torque_Transmitted_HD_{:02d}_{}", dof, jname), this, [this, jIndex, jname]() {
+      double tau_meas = 0.0;
+      if(realRobot().hasJoint(jname))
+      {
+        const auto & rjt = realRobot().mbc().jointTorque;
+        if(rjt.size() > jIndex && !rjt[jIndex].empty())
+        {
+          tau_meas = rjt[jIndex][0];
+        }
+      }
+      double tau_cmd = 0.0;
+      const auto & cjt = robot().mbc().jointTorque;
+      if(cjt.size() > jIndex && !cjt[jIndex].empty())
+      {
+        tau_cmd = cjt[jIndex][0];
+      }
+      return tau_meas - tau_cmd;
+    });
+
+    // Friction-compensated reaction torque: (tau_meas - tau_cmd) - sign(qdot) * |tau_fric|
+    logger().addLogEntry(fmt::format("Torque_Impact_Isolated_{:02d}_{}", dof, jname), this, [this, jIndex, jname, dof]() {
+      double tau_meas = 0.0;
+      if(realRobot().hasJoint(jname))
+      {
+        const auto & rjt = realRobot().mbc().jointTorque;
+        if(rjt.size() > jIndex && !rjt[jIndex].empty())
+        {
+          tau_meas = rjt[jIndex][0];
+        }
+      }
+      double tau_cmd = 0.0;
+      const auto & cjt = robot().mbc().jointTorque;
+      if(cjt.size() > jIndex && !cjt[jIndex].empty())
+      {
+        tau_cmd = cjt[jIndex][0];
+      }
+      double delta_tau = tau_meas - tau_cmd;
+
+      double tau_fric = 0.0;
+      for(size_t k = 0; k < robot().refJointOrder().size() && k < joint_friction_torques_.size(); ++k)
+      {
+        if(robot().refJointOrder()[k] == jname)
+        {
+          tau_fric = joint_friction_torques_[k];
+          break;
+        }
+      }
+
+      double qdot = (qdm.size() > dof) ? qdm(dof) : 0.0;
+      double sign = (qdot > 1e-4) ? 1.0 : ((qdot < -1e-4) ? -1.0 : 0.0);
+      return delta_tau - sign * std::abs(tau_fric);
+    });
   }
 
   logger().addLogEntry("friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });

@@ -46,9 +46,9 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
   
   if (ctl.enable_retract_compliancy)
   {
-    // Start highly compliant so it doesn't snap violently
-    double initial_stiffness = 2.0;
-    double initial_damping = 2.0 * std::sqrt(initial_stiffness);
+    // Start highly compliant (or pure zero stiffness if configured to 0)
+    double initial_stiffness = std::min(2.0, ctl.params_.retract.transform_task_stiffness);
+    double initial_damping = initial_stiffness > 0.0 ? 2.0 * std::sqrt(initial_stiffness) : 0.0;
     transform_task_->setGains(initial_stiffness, initial_damping);
     ctl.retract_active_stiffness = initial_stiffness;
     ctl.retract_active_damping = initial_damping;

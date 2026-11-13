@@ -86,22 +86,25 @@ int main(int argc, char ** argv)
   pt_config.worker_rate_hz = worker_freq;
   pt_config.c_res = 1.0;
 
-  // Load impact limits from robot module configuration (hrp5_p.yaml)
+  // Load impact limits from robot module configuration (kinova_hammer.yaml or hrp5_p.yaml)
   int startParam = robot.tvmRobot().qFloatingBase() ? robot.tvmRobot().qFloatingBase()->space().tSize() : 0;
   int actDofs = robot.mb().nrDof() - startParam;
   std::map<std::string, double> config_impact_limits;
-  std::string yaml_path = "/home/ronan/Projects/install/lib/mc_controller/HammeringTask_Torque/hrp5_p.yaml";
+  std::string yaml_name = robot_name;
+  if(yaml_name == "HRP5P_hammer") yaml_name = "hrp5_p";
+  else if(yaml_name == "KinovaHammer") yaml_name = "kinova_hammer";
+  std::string yaml_path = "/home/ronan/Projects/install/lib/mc_controller/HammeringTask_Torque/" + yaml_name + ".yaml";
   try
   {
-    mc_rtc::Configuration hrp5_config;
-    hrp5_config.load(yaml_path);
-    if(hrp5_config.has("peak_torque_cbf") && hrp5_config("peak_torque_cbf").has("impact_limits"))
+    mc_rtc::Configuration robot_config;
+    robot_config.load(yaml_path);
+    if(robot_config.has("peak_torque_cbf") && robot_config("peak_torque_cbf").has("impact_limits"))
     {
-      hrp5_config("peak_torque_cbf")("impact_limits", config_impact_limits);
+      robot_config("peak_torque_cbf")("impact_limits", config_impact_limits);
     }
-    if(hrp5_config.has("peak_torque_cbf") && hrp5_config("peak_torque_cbf").has("joint_friction"))
+    if(robot_config.has("peak_torque_cbf") && robot_config("peak_torque_cbf").has("joint_friction"))
     {
-      auto jf = hrp5_config("peak_torque_cbf")("joint_friction");
+      auto jf = robot_config("peak_torque_cbf")("joint_friction");
       for(const auto & key : jf.keys())
       {
         auto item = jf(key);
@@ -114,7 +117,7 @@ int main(int argc, char ** argv)
         if(item.has("D")) item("D", p.D);
         pt_config.joint_friction[key] = p;
       }
-      std::cout << "[Test] Loaded " << pt_config.joint_friction.size() << " per-joint friction parameters from robot module config." << std::endl;
+      std::cout << "[Test] Loaded " << pt_config.joint_friction.size() << " per-joint friction parameters from " << yaml_path << std::endl;
     }
   }
   catch(...) {}
@@ -151,15 +154,21 @@ int main(int argc, char ** argv)
 
   // Set downward velocity on the arm joints to simulate downswing
   std::cout << "[Test] Simulating downswing velocities..." << std::endl;
-  int lsp_idx = robot.jointIndexByName("LSP");
-  int lep_idx = robot.jointIndexByName("LEP");
-  if (lsp_idx >= 0 && lsp_idx < robot.mb().nrJoints())
+  if (robot.hasJoint("LSP"))
   {
-    robot.mbc().alpha[lsp_idx][0] = -0.5; // -0.5 rad/s downward swing
+    robot.mbc().alpha[robot.jointIndexByName("LSP")][0] = -0.5; // -0.5 rad/s downward swing
   }
-  if (lep_idx >= 0 && lep_idx < robot.mb().nrJoints())
+  if (robot.hasJoint("LEP"))
   {
-    robot.mbc().alpha[lep_idx][0] = 0.3;  // +0.3 rad/s elbow flexion
+    robot.mbc().alpha[robot.jointIndexByName("LEP")][0] = 0.3;  // +0.3 rad/s elbow flexion
+  }
+  if (robot.hasJoint("joint_2"))
+  {
+    robot.mbc().alpha[robot.jointIndexByName("joint_2")][0] = -0.5; // -0.5 rad/s downward swing
+  }
+  if (robot.hasJoint("joint_4"))
+  {
+    robot.mbc().alpha[robot.jointIndexByName("joint_4")][0] = 0.3;  // +0.3 rad/s elbow flexion
   }
 
   // Update constraint state from robot kinematics

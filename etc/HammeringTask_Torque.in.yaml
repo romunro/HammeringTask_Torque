@@ -48,6 +48,20 @@ hrp5_p:
     weight: 500.0
     return_to_posture_time: 5.0
 
+kinova:
+  posture:
+    stiffness: 100.0
+    damping: 20.0
+    weight: 500.0
+    return_to_posture_time: 5.0
+
+kinova_hammer:
+  posture:
+    stiffness: 100.0
+    damping: 20.0
+    weight: 500.0
+    return_to_posture_time: 5.0
+
 global_controller_params:
   timestep: 0.005
   friction:

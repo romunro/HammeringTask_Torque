@@ -16,36 +16,51 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   datastore().make<std::string>("ControlMode", params_.control_mode);
   datastore().make<std::string>("Coriolis", "Yes"); 
 
-  datastore().make_call(
-      "KinematicAnchorFrame::" + robot().name(),
-      [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
-        sva::PTransformd anchorPose =
-            sva::interpolate(r.surfacePose("RightFootCenter"), r.surfacePose("LeftFootCenter"), 0.5);
+  bool is_fixed_base = (robot().mb().joint(0).dof() == 0);
+  if(!is_fixed_base)
+  {
+    datastore().make_call(
+        "KinematicAnchorFrame::" + robot().name(),
+        [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
+          sva::PTransformd anchorPose =
+              sva::interpolate(r.surfacePose("RightFootCenter"), r.surfacePose("LeftFootCenter"), 0.5);
 
-        const std::string & rightFootBody = r.surface("RightFootCenter").bodyName();
-        const std::string & leftFootBody = r.surface("LeftFootCenter").bodyName();
-        const sva::MotionVecd & v_rf = r.mbc().bodyVelW[r.bodyIndexByName(rightFootBody)];
-        const sva::MotionVecd & v_lf = r.mbc().bodyVelW[r.bodyIndexByName(leftFootBody)];
-        Eigen::Vector3d p_rf = r.surfacePose("RightFootCenter").translation();
-        Eigen::Vector3d p_lf = r.surfacePose("LeftFootCenter").translation();
-        Eigen::Vector3d p_rBody = r.bodyPosW(rightFootBody).translation();
-        Eigen::Vector3d p_lBody = r.bodyPosW(leftFootBody).translation();
-        Eigen::Vector3d v_rf_point = v_rf.linear() + v_rf.angular().cross(p_rf - p_rBody);
-        Eigen::Vector3d v_lf_point = v_lf.linear() + v_lf.angular().cross(p_lf - p_lBody);
-        Eigen::Vector3d anchorVel = 0.5 * (v_rf_point + v_lf_point);
+          const std::string & rightFootBody = r.surface("RightFootCenter").bodyName();
+          const std::string & leftFootBody = r.surface("LeftFootCenter").bodyName();
+          const sva::MotionVecd & v_rf = r.mbc().bodyVelW[r.bodyIndexByName(rightFootBody)];
+          const sva::MotionVecd & v_lf = r.mbc().bodyVelW[r.bodyIndexByName(leftFootBody)];
+          Eigen::Vector3d p_rf = r.surfacePose("RightFootCenter").translation();
+          Eigen::Vector3d p_lf = r.surfacePose("LeftFootCenter").translation();
+          Eigen::Vector3d p_rBody = r.bodyPosW(rightFootBody).translation();
+          Eigen::Vector3d p_lBody = r.bodyPosW(leftFootBody).translation();
+          Eigen::Vector3d v_rf_point = v_rf.linear() + v_rf.angular().cross(p_rf - p_rBody);
+          Eigen::Vector3d v_lf_point = v_lf.linear() + v_lf.angular().cross(p_lf - p_lBody);
+          Eigen::Vector3d anchorVel = 0.5 * (v_rf_point + v_lf_point);
 
-        return {anchorPose, anchorVel};
-      });
+          return {anchorPose, anchorVel};
+        });
+  }
+  else
+  {
+    datastore().make_call(
+        "KinematicAnchorFrame::" + robot().name(),
+        [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
+          return {r.posW(), Eigen::Vector3d::Zero()};
+        });
+  }
 
   nail_rot = robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
   nail_normal_vector_world_frame = (nail_rot.transpose() * normal_vector_nail_frame).normalized();
   retract_impact_point = robot(params_.nail_robot_name).frame(params_.nail_frame).position().translation();
 
   // Contact constraint for feet on ground (acceleration type)
-  contactConstraintSet = std::make_unique<mc_solver::ContactConstraint>(timeStep, mc_solver::ContactConstraint::ContactType::Acceleration);
-  solver().addConstraintSet(contactConstraintSet);
-  addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-  addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  if(!is_fixed_base)
+  {
+    contactConstraintSet = std::make_unique<mc_solver::ContactConstraint>(timeStep, mc_solver::ContactConstraint::ContactType::Acceleration);
+    solver().addConstraintSet(contactConstraintSet);
+    addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
+    addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  }
 
   // Dynamics constraint
   dynamicsConstraint = std::make_unique<mc_solver::DynamicsConstraint>(
@@ -55,30 +70,37 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
 
   mc_rtc::log::info("[HammeringTask_Torque] Nail normal vector in world frame: {}", nail_normal_vector_world_frame.transpose());
 
-  // LIPM Stabilizer Task
-  stabiConf = robot().module().defaultLIPMStabilizerConfiguration();
-  stabiConf.copMaxVel = {{3., 3., 3.}, {0.1, 0.1, 0.1}};
+  // LIPM Stabilizer Task (only for floating base bipeds)
+  if(!is_fixed_base)
+  {
+    stabiConf = robot().module().defaultLIPMStabilizerConfiguration();
+    stabiConf.copMaxVel = {{3., 3., 3.}, {0.1, 0.1, 0.1}};
 
-  stabilizerTask = std::make_shared<mc_tasks::lipm_stabilizer::StabilizerTask>(
-      solver().robots(),
-      solver().realRobots(),
-      robot().robotIndex(),
-      stabiConf.leftFootSurface,
-      stabiConf.rightFootSurface,
-      stabiConf.torsoBodyName,
-      solver().dt());
+    stabilizerTask = std::make_shared<mc_tasks::lipm_stabilizer::StabilizerTask>(
+        solver().robots(),
+        solver().realRobots(),
+        robot().robotIndex(),
+        stabiConf.leftFootSurface,
+        stabiConf.rightFootSurface,
+        stabiConf.torsoBodyName,
+        solver().dt());
 
-  stabilizerTask->reset();
-  stabilizerTask->configure(stabiConf);
-  solver().addTask(stabilizerTask);
+    stabilizerTask->reset();
+    stabilizerTask->configure(stabiConf);
+    solver().addTask(stabilizerTask);
 
-  apply_parameters();
+    apply_parameters();
 
-  auto ext_wrench_conf = stabilizerTask->externalWrenchConfiguration();
-  ext_wrench_conf.addExpectedCoMOffset = true;
-  ext_wrench_conf.modifyCoMErr = true;
-  ext_wrench_conf.modifyZMPErr = true;
-  stabilizerTask->externalWrenchConfiguration(ext_wrench_conf);
+    auto ext_wrench_conf = stabilizerTask->externalWrenchConfiguration();
+    ext_wrench_conf.addExpectedCoMOffset = true;
+    ext_wrench_conf.modifyCoMErr = true;
+    ext_wrench_conf.modifyZMPErr = true;
+    stabilizerTask->externalWrenchConfiguration(ext_wrench_conf);
+  }
+  else
+  {
+    apply_parameters();
+  }
 
   double fc = params_.impulse.filter_cutoff_frequency > 0.0 ? params_.impulse.filter_cutoff_frequency : 5.0;
   filter_cutoff_period_ = 1.0 / (2.0 * M_PI * fc);
@@ -144,8 +166,8 @@ bool HammeringTask_Torque::run()
   hammer_tip_position_observer_error = hammer_tip_actual_position_vector - hammer_tip_actual_position_vector_realrobot;
   floating_base_position_observer_error = comparisonRobots_->robot().posW().translation() - robot().posW().translation();
 
-  stabilizing_speed_norm = stabilizerTask->speed().norm();
-  stabilizing_eval_norm = stabilizerTask->eval().norm();
+  stabilizing_speed_norm = stabilizerTask ? stabilizerTask->speed().norm() : 0.0;
+  stabilizing_eval_norm = stabilizerTask ? stabilizerTask->eval().norm() : 0.0;
 
   // Jacobians for hammer head
   rbd::Jacobian jac(robot().mb(), params_.hammer_head_frame);
@@ -229,14 +251,29 @@ bool HammeringTask_Torque::run()
 
   tau_imp_true_speed = (-1.0f * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
 
-  Eigen::Matrix3d R = Eigen::AngleAxisd(-M_PI / 4.0, Eigen::Vector3d::UnitX()).toRotationMatrix();
-  tau_imp_true_force = J_Larm_sensor_.transpose() * P_n_sub * (R * robot().forceSensor("LeftHandForceSensor").force());
+  if(robot().hasForceSensor("LeftHandForceSensor"))
+  {
+    Eigen::Matrix3d R = Eigen::AngleAxisd(-M_PI / 4.0, Eigen::Vector3d::UnitX()).toRotationMatrix();
+    tau_imp_true_force = J_Larm_sensor_.transpose() * P_n_sub * (R * robot().forceSensor("LeftHandForceSensor").force());
+  }
+  else if(robot().hasForceSensor("EEForceSensor"))
+  {
+    tau_imp_true_force = J_Larm_sensor_.transpose() * P_n_sub * robot().forceSensor("EEForceSensor").force();
+  }
+  else
+  {
+    tau_imp_true_force.setZero();
+  }
 
-  // Floating base DOFs (0..5) are unactuated and do not contribute to joint impulsive torques
+  // Floating base DOFs are unactuated and do not contribute to joint impulsive torques
+  int fbDofs = robot().mb().joint(0).dof();
   Eigen::VectorXd q_d_arm = q_d;
-  q_d_arm.head<6>().setZero();
   Eigen::VectorXd q_dd_arm = q_dd;
-  q_dd_arm.head<6>().setZero();
+  if(fbDofs > 0 && q_d_arm.size() >= fbDofs)
+  {
+    q_d_arm.head(fbDofs).setZero();
+    q_dd_arm.head(fbDofs).setZero();
+  }
 
   tau_imp = (-1.0f * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * q_d_arm;
   tau_imp_act = (-1.0f * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
@@ -409,14 +446,21 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
 
   comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   mc_control::fsm::Controller::reset(reset_data);
-  stabilizerTask->reset();
+  if(stabilizerTask)
+  {
+    stabilizerTask->reset();
+  }
   apply_parameters();
 
   joint_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
   sim_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
 
-  addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-  addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  bool is_fixed_base = (robot().mb().joint(0).dof() == 0);
+  if(!is_fixed_base)
+  {
+    addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
+    addContact({robot().name(), "ground", "RightFoot", "AllGround"});
+  }
 
   mc_rtc::log::info("[HammeringTask_Torque] Controller reset complete.");
 }
@@ -493,7 +537,8 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   const auto & mbc = rob.mbc();
   const auto & mb = rob.mb();
   const Eigen::Index N = mb.nrDof();
-  const Eigen::Index n = N - 6;
+  const int fbDofs = mb.joint(0).dof();
+  const Eigen::Index n = N - fbDofs;
 
   // 1. Robot rigid-body mass matrix M_robot (N x N)
   rbd::ForwardDynamics fd(mb);
@@ -501,7 +546,11 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   Eigen::MatrixXd M_robot = fd.H();
 
   // 2. Supporting floor contact Jacobian J_c for feet
-  std::vector<std::string> contact_surfaces = {"LeftFoot", "RightFoot"};
+  std::vector<std::string> contact_surfaces;
+  if(fbDofs > 0)
+  {
+    contact_surfaces = {"LeftFoot", "RightFoot"};
+  }
   Eigen::MatrixXd J_c = Eigen::MatrixXd::Zero(6 * contact_surfaces.size(), N);
   for(size_t i = 0; i < contact_surfaces.size(); ++i)
   {
@@ -521,17 +570,20 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   Eigen::VectorXd q0 = Eigen::VectorXd::Zero(n);
   Eigen::VectorXd v_pre = Eigen::VectorXd::Zero(N);
 
-  const auto & b_vel = mbc.bodyVelW[0];
-  v_pre.segment<3>(0) = b_vel.angular();
-  v_pre.segment<3>(3) = b_vel.linear();
+  if(fbDofs == 6)
+  {
+    const auto & b_vel = mbc.bodyVelW[0];
+    v_pre.segment<3>(0) = b_vel.angular();
+    v_pre.segment<3>(3) = b_vel.linear();
+  }
 
-  for(int jIdx = 1; jIdx < mb.nrJoints(); ++jIdx)
+  for(int jIdx = (fbDofs > 0 ? 1 : 0); jIdx < mb.nrJoints(); ++jIdx)
   {
     const auto & j = mb.joint(jIdx);
     for(int d = 0; d < j.dof(); ++d)
     {
       int fullDof = mb.jointPosInDof(jIdx) + d;
-      int dofIdx = fullDof - 6;
+      int dofIdx = fullDof - fbDofs;
       if(dofIdx >= 0 && dofIdx < n)
       {
         actuated_joint_names[dofIdx] = (j.dof() == 1) ? j.name() : (j.name() + "_" + std::to_string(d));
