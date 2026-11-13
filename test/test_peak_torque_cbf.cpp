@@ -4,6 +4,7 @@
 #include <mc_solver/ContactConstraint.h>
 #include <mc_tasks/PostureTask.h>
 #include <mc_solver/PeakTorqueConstraint.h>
+#include <mc_rtc/Configuration.h>
 
 #include <iostream>
 #include <iomanip>
@@ -84,6 +85,45 @@ int main(int argc, char ** argv)
   pt_config.limit_multiplier = limit_multiplier;
   pt_config.worker_rate_hz = worker_freq;
   pt_config.c_res = 1.0;
+
+  // Load impact limits from robot module configuration (hrp5_p.yaml)
+  int startParam = robot.tvmRobot().qFloatingBase() ? robot.tvmRobot().qFloatingBase()->space().tSize() : 0;
+  int actDofs = robot.mb().nrDof() - startParam;
+  std::map<std::string, double> config_impact_limits;
+  std::string yaml_path = "/home/ronan/Projects/install/lib/mc_controller/HammeringTask_Torque/hrp5_p.yaml";
+  try
+  {
+    mc_rtc::Configuration hrp5_config;
+    hrp5_config.load(yaml_path);
+    if(hrp5_config.has("peak_torque_cbf") && hrp5_config("peak_torque_cbf").has("impact_limits"))
+    {
+      hrp5_config("peak_torque_cbf")("impact_limits", config_impact_limits);
+    }
+  }
+  catch(...) {}
+
+  if(!config_impact_limits.empty())
+  {
+    pt_config.custom_torque_limits = Eigen::VectorXd::Zero(actDofs);
+    for(size_t jIdx = 0; jIdx < robot.mb().joints().size(); ++jIdx)
+    {
+      int dofPos = robot.mb().jointPosInDof(static_cast<int>(jIdx));
+      int actDof = dofPos - startParam;
+      const auto & j = robot.mb().joint(static_cast<int>(jIdx));
+      if(actDof >= 0 && j.dof() > 0)
+      {
+        double lim_val = config_impact_limits.count(j.name()) ? config_impact_limits.at(j.name()) : 100.0;
+        for(int d = 0; d < j.dof(); ++d)
+        {
+          if(actDof + d < actDofs)
+          {
+            pt_config.custom_torque_limits(actDof + d) = lim_val;
+          }
+        }
+      }
+    }
+    std::cout << "[Test] Loaded " << config_impact_limits.size() << " impact torque limits from robot module config." << std::endl;
+  }
 
   auto peak_cbf = std::make_unique<mc_solver::PeakTorqueConstraint>(
       robot, hammer_frame, nail_normal, pt_config);

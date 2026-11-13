@@ -108,7 +108,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     pt_config.c_res = ctl.params_.impulse.c_res;
     pt_config.delta_t = ctl.params_.impulse.delta_t;
 
-    // Drive-train elastoplastic friction parameters (from robot module configuration)
+    // Drive-train elastoplastic friction parameters (from controller parameters)
     pt_config.K = ctl.params_.peak_torque.K;
     pt_config.B = ctl.params_.peak_torque.B;
     pt_config.F_S = ctl.params_.peak_torque.F_S;
@@ -140,6 +140,36 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
           }
         }
       }
+    }
+
+    // Populate physical drivetrain impact torque limits (from robot module configuration)
+    const auto & impact_limits = ctl.params_.peak_torque.impact_limits;
+    if(!impact_limits.empty())
+    {
+      pt_config.custom_torque_limits = Eigen::VectorXd::Zero(actDofs);
+      for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
+      {
+        int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
+        int actDof = dofPos - startParam;
+        const auto & j = mb.joint(static_cast<int>(jIdx));
+        if(actDof >= 0 && j.dof() > 0)
+        {
+          double limit_val = impact_limits.count(j.name()) ? impact_limits.at(j.name()) : 100.0;
+          for(int d = 0; d < j.dof(); ++d)
+          {
+            if(actDof + d < actDofs)
+            {
+              pt_config.custom_torque_limits(actDof + d) = limit_val;
+            }
+          }
+        }
+      }
+      mc_rtc::log::info("[HammeringSwing] Loaded {} impact torque limits from robot module configuration (LHDY: {} Nm, LWRP: {} Nm, LWRY: {} Nm, LEP: {} Nm).",
+                        impact_limits.size(),
+                        impact_limits.count("LHDY") ? impact_limits.at("LHDY") : 0.0,
+                        impact_limits.count("LWRP") ? impact_limits.at("LWRP") : 0.0,
+                        impact_limits.count("LWRY") ? impact_limits.at("LWRY") : 0.0,
+                        impact_limits.count("LEP") ? impact_limits.at("LEP") : 0.0);
     }
 
     ctl.peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(

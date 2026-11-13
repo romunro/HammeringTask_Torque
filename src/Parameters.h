@@ -7,6 +7,7 @@
 #include <string>
 #include <array>
 #include <vector>
+#include <map>
 
 struct StabilizerParams
 {
@@ -105,6 +106,9 @@ struct PeakTorqueCBFParams
   double F_C = 0.4;    // Coulomb friction torque [Nm]
   double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
   double D = 4.5;      // Viscous damping coefficient [Nms/rad]
+
+  // Physical drivetrain impact torque limits per joint [Nm] (from robot module config)
+  std::map<std::string, double> impact_limits;
 };
 
 struct ImpactDetectionParams

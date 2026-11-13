@@ -105,6 +105,10 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(f.has("v_S")) f("v_S", peak_torque.v_S);
       if(f.has("D")) f("D", peak_torque.D);
     }
+    if(pt.has("impact_limits"))
+    {
+      pt("impact_limits", peak_torque.impact_limits);
+    }
   }
 
   std::string robot_key = "hrp5_p";
