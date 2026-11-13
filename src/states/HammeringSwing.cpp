@@ -101,15 +101,52 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   // 4. Impulse / Peak torque constraint instantiation
   if(ctl.params_.peak_torque.enable)
   {
+    mc_solver::PeakTorqueConfig pt_config;
+    pt_config.gamma = ctl.params_.peak_torque.gamma;
+    pt_config.limit_multiplier = ctl.params_.peak_torque.torque_limit_multiplier;
+    pt_config.worker_rate_hz = ctl.params_.peak_torque.update_frequency;
+    pt_config.c_res = ctl.params_.impulse.c_res;
+    pt_config.delta_t = ctl.params_.impulse.delta_t;
+
+    // Drive-train elastoplastic friction parameters (from robot module configuration)
+    pt_config.K = ctl.params_.peak_torque.K;
+    pt_config.B = ctl.params_.peak_torque.B;
+    pt_config.F_S = ctl.params_.peak_torque.F_S;
+    pt_config.F_C = ctl.params_.peak_torque.F_C;
+    pt_config.v_S = ctl.params_.peak_torque.v_S;
+    pt_config.D = ctl.params_.peak_torque.D;
+
+    // Harvest reflected rotor inertias J_m from robot description joints: J_refl = Ir * kr^2
+    const auto & mb = ctl.robot().mb();
+    int startParam = ctl.robot().tvmRobot().qFloatingBase() ? ctl.robot().tvmRobot().qFloatingBase()->space().tSize() : 0;
+    int actDofs = mb.nrDof() - startParam;
+    pt_config.rotor_inertias = Eigen::VectorXd::Constant(actDofs, 0.05);
+
+    for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
+    {
+      int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
+      int actDof = dofPos - startParam;
+      const auto & j = mb.joint(static_cast<int>(jIdx));
+      if(actDof >= 0 && j.dof() > 0)
+      {
+        double Ir = j.rotorInertia();
+        double kr = j.gearRatio();
+        double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
+        for(int d = 0; d < j.dof(); ++d)
+        {
+          if(actDof + d < actDofs)
+          {
+            pt_config.rotor_inertias(actDof + d) = (J_refl > 0.0) ? J_refl : 0.05;
+          }
+        }
+      }
+    }
+
     ctl.peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(
         ctl.robot(),
         ctl.params_.hammer_head_frame,
         ctl.nail_normal_vector_world_frame,
-        ctl.params_.peak_torque.gamma,
-        ctl.params_.peak_torque.torque_limit_multiplier,
-        ctl.params_.peak_torque.update_frequency,
-        ctl.params_.impulse.c_res,
-        ctl.params_.peak_torque.friction_cfg_path);
+        pt_config);
     mc_rtc::log::info("[HammeringSwing] Analytical PeakTorqueConstraint created (gamma={}, limit_multiplier={}, freq={} Hz).",
                       ctl.params_.peak_torque.gamma,
                       ctl.params_.peak_torque.torque_limit_multiplier,

@@ -565,9 +565,12 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   double c_res = params_.impulse.c_res;
   double v_normal_pre = J_n.dot(v_pre);
 
-  // Bilateral constrained collision impulse
+  // Bilateral constrained collision impulse with reflected rotor inertia M0
+  Eigen::MatrixXd M0 = M_robot;
+  M0.bottomRightCorner(n, n) += J_m.asDiagonal();
+
   Eigen::MatrixXd A_imp = Eigen::MatrixXd::Zero(N + J_c.rows() + 1, N + J_c.rows() + 1);
-  A_imp.block(0, 0, N, N) = M_robot;
+  A_imp.block(0, 0, N, N) = M0;
   A_imp.block(0, N, N, J_c.rows()) = J_c.transpose();
   A_imp.block(0, N + J_c.rows(), N, 1) = J_n;
   A_imp.block(N, 0, J_c.rows(), N) = J_c;
@@ -595,6 +598,7 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   data.add("J_m", J_m);
   data.add("v_pre", v_pre);
   data.add("v_post", v_post);
+  data.add("J_imp", J_n);
   data.add("q0", q0);
   data.add("nail_normal", nail_normal_vector_world_frame);
   data.add("c_res", c_res);

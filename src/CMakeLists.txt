@@ -3,15 +3,11 @@ set(controller_SRC
   Parameters.cpp
   Logging.cpp
   GUI.cpp
-  PeakTorqueFunction.cpp
-  PeakTorqueConstraint.cpp
 )
 
 set(controller_HDR
   HammeringTask_Torque.h
   Parameters.h
-  PeakTorqueFunction.h
-  PeakTorqueConstraint.h
 )
 
 add_library(${PROJECT_NAME} SHARED ${controller_SRC} ${controller_HDR})
@@ -19,12 +15,10 @@ set_target_properties(${PROJECT_NAME} PROPERTIES COMPILE_FLAGS "-DHammeringTask_
 
 target_include_directories(${PROJECT_NAME} PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
-  ${IMPACT_MODEL_DIR}/include
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
   mc_rtc::mc_control_fsm
-  ${IMPACT_MODEL_DIR}/build/libimpact_model_lib.a
 )
 install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION "${MC_RTC_LIBDIR}"

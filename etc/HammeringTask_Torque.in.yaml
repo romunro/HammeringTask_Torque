@@ -73,11 +73,10 @@ global_controller_params:
     sensor_impact_force_threshold: 200
     max_number_of_hits: 5
   peak_torque_cbf:
-    enable: false
+    enable: true
     gamma: 25.0
-    torque_limit_multiplier: 0.85
+    torque_limit_multiplier: 1.00
     update_frequency: 50.0
-    friction_cfg_path: "/home/ronan/Projects/side_projects/impact_model/config/default_friction_params.json"
   hitting_constraint_paramater:
     c_res: 1   
     delta_t: 0.005

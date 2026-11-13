@@ -3,7 +3,7 @@
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
 #include <mc_tasks/PostureTask.h>
-#include "PeakTorqueConstraint.h"
+#include <mc_solver/PeakTorqueConstraint.h>
 
 #include <iostream>
 #include <iomanip>
@@ -79,8 +79,14 @@ int main(int argc, char ** argv)
             << ", limit_mult=" << limit_multiplier
             << ", worker_freq=" << worker_freq << " Hz)..." << std::endl;
 
+  mc_solver::PeakTorqueConfig pt_config;
+  pt_config.gamma = gamma;
+  pt_config.limit_multiplier = limit_multiplier;
+  pt_config.worker_rate_hz = worker_freq;
+  pt_config.c_res = 1.0;
+
   auto peak_cbf = std::make_unique<mc_solver::PeakTorqueConstraint>(
-      robot, hammer_frame, nail_normal, gamma, limit_multiplier, worker_freq, 1.0);
+      robot, hammer_frame, nail_normal, pt_config);
 
   // Add constraint to solver
   solver.addConstraintSet(*peak_cbf);

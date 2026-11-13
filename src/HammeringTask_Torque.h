@@ -7,7 +7,7 @@
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
 #include <mc_solver/ImpulseConstraint.h>
-#include "PeakTorqueConstraint.h"
+#include <mc_solver/PeakTorqueConstraint.h>
 #include <mc_tasks/PostureTask.h>
 #include <ndcurves/curve_constraint.h>
 

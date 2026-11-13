@@ -95,7 +95,16 @@ struct PeakTorqueCBFParams
   double gamma = 25.0;                   // CBF convergence rate parameter
   double torque_limit_multiplier = 0.85; // 85% of URDF tu to protect gearboxes
   double update_frequency = 50.0;        // Background worker frequency in Hz
-  std::string friction_cfg_path = "/home/ronan/Projects/side_projects/impact_model/config/default_friction_params.json";
+
+  // Cisneros chattering-free drive-train elastoplastic friction model parameters
+  // Note: These values are approached values by inference (guessing the harmonic drive number)
+  // and are fitted to the Cisneros Chattering free model. These values do not represent real experiment fitted data.
+  double K = 5000.0;   // Presliding elasticity [Nm/rad]
+  double B = 50.0;     // Presliding damping [Nms/rad]
+  double F_S = 2.5;    // Breakaway static friction torque [Nm]
+  double F_C = 0.4;    // Coulomb friction torque [Nm]
+  double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
+  double D = 4.5;      // Viscous damping coefficient [Nms/rad]
 };
 
 struct ImpactDetectionParams

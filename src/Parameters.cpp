@@ -95,7 +95,16 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(pt.has("gamma")) pt("gamma", peak_torque.gamma);
     if(pt.has("torque_limit_multiplier")) pt("torque_limit_multiplier", peak_torque.torque_limit_multiplier);
     if(pt.has("update_frequency")) pt("update_frequency", peak_torque.update_frequency);
-    if(pt.has("friction_cfg_path")) pt("friction_cfg_path", peak_torque.friction_cfg_path);
+    if(pt.has("friction"))
+    {
+      auto f = pt("friction");
+      if(f.has("K")) f("K", peak_torque.K);
+      if(f.has("B")) f("B", peak_torque.B);
+      if(f.has("F_S")) f("F_S", peak_torque.F_S);
+      if(f.has("F_C")) f("F_C", peak_torque.F_C);
+      if(f.has("v_S")) f("v_S", peak_torque.v_S);
+      if(f.has("D")) f("D", peak_torque.D);
+    }
   }
 
   std::string robot_key = "hrp5_p";
