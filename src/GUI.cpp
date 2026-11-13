@@ -157,6 +157,7 @@ void HammeringTask_Torque::addToGUI()
   using AxisConfig = mc_rtc::gui::plot::AxisConfiguration;
 
   auto get_plot_upper = [this](int dof) -> double {
+    if(dof < 0 || dof >= robot().mb().nrDof()) return 0.0;
     if(selected_plot_mode_ == "Derivative of Impulsive Torque")
     {
       return (tau_imp_derivate_high_limit.size() > dof) ? tau_imp_derivate_high_limit(dof) : 0.0;
@@ -165,10 +166,16 @@ void HammeringTask_Torque::addToGUI()
     {
       return impulseConstraint->TorqueHigherLimit()(dof);
     }
-    return robot().tvmRobot().limits().tu(dof) * params_.impulse.limit_multiplier;
+    int actDof = dof - robot().mb().joint(0).dof();
+    if(actDof >= 0 && actDof < robot().tvmRobot().limits().tu.size())
+    {
+      return robot().tvmRobot().limits().tu(actDof) * params_.impulse.limit_multiplier;
+    }
+    return 0.0;
   };
 
   auto get_plot_lower = [this](int dof) -> double {
+    if(dof < 0 || dof >= robot().mb().nrDof()) return 0.0;
     if(selected_plot_mode_ == "Derivative of Impulsive Torque")
     {
       return (tau_imp_derivate_low_limit.size() > dof) ? tau_imp_derivate_low_limit(dof) : 0.0;
@@ -177,10 +184,16 @@ void HammeringTask_Torque::addToGUI()
     {
       return impulseConstraint->TorqueLowerLimit()(dof);
     }
-    return robot().tvmRobot().limits().tl(dof) * params_.impulse.limit_multiplier;
+    int actDof = dof - robot().mb().joint(0).dof();
+    if(actDof >= 0 && actDof < robot().tvmRobot().limits().tl.size())
+    {
+      return robot().tvmRobot().limits().tl(actDof) * params_.impulse.limit_multiplier;
+    }
+    return 0.0;
   };
 
   auto get_plot_out = [this](int dof) -> double {
+    if(dof < 0 || dof >= robot().mb().nrDof()) return 0.0;
     if(selected_plot_mode_ == "Derivative of Impulsive Torque")
     {
       return (tau_imp_derivate.size() > dof) ? tau_imp_derivate(dof) : 0.0;

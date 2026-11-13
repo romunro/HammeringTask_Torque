@@ -71,7 +71,7 @@ private:
       return (it != joint_index_map.end()) ? it->second : -1;
   }
 
-  const std::vector<std::string> mass_maximization_active_joints = {
+  std::vector<std::string> mass_maximization_active_joints = {
       "LSC", "LSP", "LSR", "LSY", "LEP", "LWRY", "LWRR", "LWRP", "LHDY"
   };
 

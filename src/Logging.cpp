@@ -133,8 +133,8 @@ void HammeringTask_Torque::add_logs()
     });
 
     // 2b. Analytical Peak Torque CBF Constraint entries (predicted, limit, margin)
-    int actDof = dof - 6;
-    if(actDof >= 0 && actDof < 35)
+    int actDof = dof - floatingBaseDofs;
+    if(actDof >= 0 && actDof < robot().tvmRobot().limits().tu.size())
     {
       std::string p_peak_tau = fmt::format("Constraints_PeakTorque_{:02d}_{}", actDof, jname);
       logger().addLogEntry(p_peak_tau + "_predicted", this, [this, actDof]() {

@@ -56,6 +56,11 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   ctl.solver().addTask(bspline_task_);
   ctl.bspline_active_ = true;
 
+  if(ctl.is_fixed_base())
+  {
+    mass_maximization_active_joints = ctl.mass_maximization_active_joints;
+  }
+
   // 2. Posture regularization: keep full posture stiffness/weight on legs & torso for balance,
   // and only relax the left arm joints in the nullspace using dimWeight
   auto posture = ctl.getPostureTask(ctl.robot().name());

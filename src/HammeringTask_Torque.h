@@ -139,16 +139,12 @@ public:
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;
   const mc_rbdyn::BodySensor * floatingBaseSensor_ = nullptr;
+  bool is_fixed_base_ = false;
+  bool is_fixed_base() const { return is_fixed_base_; }
 
-  const std::vector<std::string> mass_maximization_active_joints = {
-      "LCY" , "LCR" , "LCP" , "LKP" , "LAP" , "LAR" ,
-      "RCY" , "RCR" , "RCP" , "RKP" , "RAP" , "RAR" ,
-      "WP"  , "WR"  , "WY"  , "HY"  , "HP"  ,
-      "LSC" , "LSP" , "LSR" , "LSY" , "LEP" , "LWRY", "LWRR", "LWRP", "LHDY",
-      "RSC" , "RSP" , "RSR" , "RSY" , "REP" , "RWRY", "RWRR", "RWRP", "RHDY"
-  };
+  std::vector<std::string> mass_maximization_active_joints;
 
-  std::string selected_plot_joint_ = "LWRR";
+  std::string selected_plot_joint_;
   std::string selected_plot_mode_ = "Impulsive Torque";
   const std::vector<std::string> plot_modes_ = {"Impulsive Torque", "Derivative of Impulsive Torque"};
 
