@@ -8,7 +8,7 @@
 
 HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double dt, const mc_rtc::Configuration & config)
 : mc_control::fsm::Controller(rm, dt, config, Backend::TVM),
-  floatingBaseSensor_(robot().bodySensor("FloatingBase"))
+  floatingBaseSensor_(robot().hasBodySensor("FloatingBase") ? &robot().bodySensor("FloatingBase") : nullptr)
 {
   config_.load(config);
   load_parameters();
@@ -147,10 +147,19 @@ bool HammeringTask_Torque::run()
 {
   comparisonRobots_->robot().mbc().q = realRobot().mbc().q;
 
-  // Set floating base pose and velocities from body sensor ground truth
-  comparisonRobots_->robot().posW(sva::PTransformd(floatingBaseSensor_.orientation(), floatingBaseSensor_.position()));
-  comparisonRobots_->robot().velW(sva::MotionVecd(floatingBaseSensor_.angularVelocity(), floatingBaseSensor_.linearVelocity()));
-  comparisonRobots_->robot().accW(sva::MotionVecd(floatingBaseSensor_.angularAcceleration(), floatingBaseSensor_.linearAcceleration()));
+  // Set floating base pose and velocities from body sensor ground truth (if available) or robot kinematics
+  if(floatingBaseSensor_)
+  {
+    comparisonRobots_->robot().posW(sva::PTransformd(floatingBaseSensor_->orientation(), floatingBaseSensor_->position()));
+    comparisonRobots_->robot().velW(sva::MotionVecd(floatingBaseSensor_->angularVelocity(), floatingBaseSensor_->linearVelocity()));
+    comparisonRobots_->robot().accW(sva::MotionVecd(floatingBaseSensor_->angularAcceleration(), floatingBaseSensor_->linearAcceleration()));
+  }
+  else
+  {
+    comparisonRobots_->robot().posW(robot().posW());
+    comparisonRobots_->robot().velW(robot().velW());
+    comparisonRobots_->robot().accW(robot().accW());
+  }
 
   comparisonRobots_->robot().forwardKinematics();
   comparisonRobots_->robot().forwardVelocity();
@@ -657,7 +666,8 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
   data.add("v_normal_pre", v_normal_pre);
 
   double hand_force = rob.hasForceSensor("LeftHandForceSensor") ?
-      rob.forceSensor("LeftHandForceSensor").force().norm() : 0.0;
+      rob.forceSensor("LeftHandForceSensor").force().norm() : (
+      rob.hasForceSensor("EEForceSensor") ? rob.forceSensor("EEForceSensor").force().norm() : 0.0);
   data.add("hand_force", hand_force);
   data.add("hammer_head_pos", rob.frame(params_.hammer_head_frame).position().translation());
   data.add("floating_base_pos", rob.posW().translation());

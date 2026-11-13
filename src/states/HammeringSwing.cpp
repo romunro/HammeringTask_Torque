@@ -331,7 +331,15 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   posture->jointGains(ctl.solver(), jgs);
   
   // Impact detection (active only after 90% of the trajectory to avoid upswing acceleration spikes)
-  double hand_force = ctl.robot().forceSensor("LeftHandForceSensor").force().norm();
+  double hand_force = 0.0;
+  if(ctl.robot().hasForceSensor("LeftHandForceSensor"))
+  {
+    hand_force = ctl.robot().forceSensor("LeftHandForceSensor").force().norm();
+  }
+  else if(ctl.robot().hasForceSensor("EEForceSensor"))
+  {
+    hand_force = ctl.robot().forceSensor("EEForceSensor").force().norm();
+  }
   bool impact_sensor_active = (total_time_elapsed_ >= 0.9 * ctl.params_.trajectory.duration);
   ctl.impact_detected = (impact_sensor_active && hand_force >= ctl.params_.impact.sensor_force_threshold);
 

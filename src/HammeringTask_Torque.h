@@ -137,7 +137,7 @@ public:
 
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;
-  const mc_rbdyn::BodySensor & floatingBaseSensor_;
+  const mc_rbdyn::BodySensor * floatingBaseSensor_ = nullptr;
 
   const std::vector<std::string> mass_maximization_active_joints = {
       "LCY" , "LCR" , "LCP" , "LKP" , "LAP" , "LAR" ,
