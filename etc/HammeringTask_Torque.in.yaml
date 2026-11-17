@@ -111,7 +111,7 @@ global_controller_params:
     bspline_duration: 2
     bspline_waypoint_height: 0.2
     bspline_task_stiffness: 1000 
-    bspline_task_damping: 200
+    bspline_task_damping: 65
     bspline_dimweight_tx: 1
     bspline_dimweight_ty: 1
     bspline_dimweight_tz: 1
