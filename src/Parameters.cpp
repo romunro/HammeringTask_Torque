@@ -1,8 +1,6 @@
 #include "Parameters.h"
 #include "HammeringTask_Torque.h"
-#include <mc_tasks/lipm_stabilizer/StabilizerTask.h>
 #include <mc_tasks/OrientationTask.h>
-#include <mc_tasks/CoMTask.h>
 
 void ControllerParams::load(const mc_rtc::Configuration & config)
 {
@@ -133,100 +131,35 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     }
   }
 
-  std::string robot_key = "hrp5_p";
-  if(config.has(robot_key) && config(robot_key).has("posture"))
+  for(const auto & robot_key : {std::string("kinova"), std::string("kinova_hammer"), main_robot_name})
   {
-    auto post = config(robot_key)("posture");
-    if(post.has("stiffness")) post("stiffness", posture.base_stiffness);
-    if(post.has("weight")) post("weight", posture.base_weight);
-    if(post.has("damping"))
+    if(config.has(robot_key) && config(robot_key).has("posture"))
     {
-      post("damping", posture.base_damping);
-    }
-    else
-    {
-      posture.base_damping = 2.0 * std::sqrt(posture.base_stiffness);
-    }
-    if(post.has("return_to_posture_time")) post("return_to_posture_time", posture.return_ramp_duration);
-    if(post.has("return_ramp_duration")) post("return_ramp_duration", posture.return_ramp_duration);
-  }
-
-  if(gp.has("stabilizer"))
-  {
-    auto stab = gp("stabilizer");
-    if(stab.has("torso"))
-    {
-      if(stab("torso").has("stiffness")) stab("torso")("stiffness", stabilizer.torso_stiffness);
-      if(stab("torso").has("weight")) stab("torso")("weight", stabilizer.torso_weight);
-      if(stab("torso").has("pitch")) stab("torso")("pitch", stabilizer.torso_pitch);
-      stabilizer.torso_damping = stab("torso").has("damping")
-                                   ? static_cast<double>(stab("torso")("damping"))
-                                   : 2.0 * std::sqrt(stabilizer.torso_stiffness);
-    }
-    if(stab.has("pelvis"))
-    {
-      if(stab("pelvis").has("stiffness")) stab("pelvis")("stiffness", stabilizer.pelvis_stiffness);
-      if(stab("pelvis").has("weight")) stab("pelvis")("weight", stabilizer.pelvis_weight);
-      stabilizer.pelvis_damping = stab("pelvis").has("damping")
-                                    ? static_cast<double>(stab("pelvis")("damping"))
-                                    : 2.0 * std::sqrt(stabilizer.pelvis_stiffness);
-    }
-    if(stab.has("dcm"))
-    {
-      if(stab("dcm").has("p")) stab("dcm")("p", stabilizer.dcm_p);
-      if(stab("dcm").has("i")) stab("dcm")("i", stabilizer.dcm_i);
-      if(stab("dcm").has("d")) stab("dcm")("d", stabilizer.dcm_d);
-    }
-    if(stab.has("com"))
-    {
-      if(stab("com").has("stiffness")) stab("com")("stiffness", stabilizer.com_stiffness);
-      if(stab("com").has("damping"))
+      auto post = config(robot_key)("posture");
+      if(post.has("stiffness")) post("stiffness", posture.base_stiffness);
+      if(post.has("weight")) post("weight", posture.base_weight);
+      if(post.has("damping"))
       {
-        stab("com")("damping", stabilizer.com_damping);
+        post("damping", posture.base_damping);
       }
       else
       {
-        stabilizer.com_damping = 2.0 * stabilizer.com_stiffness.cwiseSqrt();
+        posture.base_damping = 2.0 * std::sqrt(posture.base_stiffness);
       }
-      if(stab("com").has("weight"))
-      {
-        auto w = stab("com")("weight");
-        if(w.isArray())
-        {
-          std::vector<double> vw = w;
-          if(vw.size() == 3)
-          {
-            stabilizer.com_dim_weight = Eigen::Vector3d(vw[0], vw[1], vw[2]);
-            stabilizer.com_weight = stabilizer.com_dim_weight.maxCoeff();
-            if(stabilizer.com_weight > 0) stabilizer.com_dim_weight /= stabilizer.com_weight;
-          }
-        }
-        else
-        {
-          stabilizer.com_weight = static_cast<double>(w);
-        }
-      }
-      if(stab("com").has("dimWeight")) stab("com")("dimWeight", stabilizer.com_dim_weight);
-      if(stab("com").has("height"))
-      {
-        stab("com")("height", stabilizer.com_height);
-        stabilizer.has_com_height = true;
-      }
-    }
-    if(stab.has("contact"))
-    {
-      if(stab("contact").has("weight")) stab("contact")("weight", stabilizer.contact_weight);
-      if(stab("contact").has("stiffness")) stab("contact")("stiffness", stabilizer.contact_stiffness);
-      if(stab("contact").has("damping")) stab("contact")("damping", stabilizer.contact_damping);
-      if(stab("contact").has("admittance")) stab("contact")("admittance", stabilizer.contact_admittance);
-      if(stab("contact").has("df_admittance")) stab("contact")("df_admittance", stabilizer.df_admittance);
-      if(stab("contact").has("df_damping")) stab("contact")("df_damping", stabilizer.df_damping);
+      if(post.has("return_to_posture_time")) post("return_to_posture_time", posture.return_ramp_duration);
+      if(post.has("return_ramp_duration")) post("return_ramp_duration", posture.return_ramp_duration);
+      if(post.has("arm_nullspace_weight")) post("arm_nullspace_weight", posture.arm_nullspace_weight);
+      if(post.has("arm_nullspace_stiffness")) post("arm_nullspace_stiffness", posture.arm_nullspace_stiffness);
+      if(post.has("arm_nullspace_damping")) post("arm_nullspace_damping", posture.arm_nullspace_damping);
     }
   }
 
   if(gp.has("hitting_tasks_paramater"))
   {
     auto ht = gp("hitting_tasks_paramater");
+    if(ht.has("arm_nullspace_weight")) ht("arm_nullspace_weight", posture.arm_nullspace_weight);
+    if(ht.has("arm_nullspace_stiffness")) ht("arm_nullspace_stiffness", posture.arm_nullspace_stiffness);
+    if(ht.has("arm_nullspace_damping")) ht("arm_nullspace_damping", posture.arm_nullspace_damping);
     if(ht.has("nail_target_position")) ht("nail_target_position", trajectory.nail_target_position);
     else if(ht.has("hitting_target")) ht("hitting_target", trajectory.nail_target_position);
 
@@ -266,12 +199,41 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
   if(gp.has("mass_maximization"))
   {
     auto mm = gp("mass_maximization");
-    if(mm.has("weight")) mm("weight", posture.arm_nullspace_weight);
-    if(mm.has("stiffness")) mm("stiffness", posture.arm_nullspace_stiffness);
-    if(mm.has("damping")) mm("damping", posture.arm_nullspace_damping);
-    else posture.arm_nullspace_damping = 2.0 * std::sqrt(posture.arm_nullspace_stiffness);
+    if(mm.has("enable")) mm("enable", mass_maximization.enable);
+    if(mm.has("weight"))
+    {
+      mm("weight", mass_maximization.weight);
+      if(mass_maximization.enable)
+      {
+        posture.arm_nullspace_weight = mass_maximization.weight;
+      }
+    }
+    if(mm.has("stiffness"))
+    {
+      mm("stiffness", mass_maximization.stiffness);
+      if(mass_maximization.enable)
+      {
+        posture.arm_nullspace_stiffness = mass_maximization.stiffness;
+      }
+    }
+    if(mm.has("damping"))
+    {
+      mm("damping", mass_maximization.damping);
+      if(mass_maximization.enable)
+      {
+        posture.arm_nullspace_damping = mass_maximization.damping;
+      }
+    }
+    else
+    {
+      mass_maximization.damping = 2.0 * std::sqrt(mass_maximization.stiffness);
+    }
 
-    if(mm.has("optimization_weight")) mm("optimization_weight", trajectory.effective_mass_maximization_weight);
+    if(mm.has("optimization_weight"))
+    {
+      mm("optimization_weight", mass_maximization.optimization_weight);
+      trajectory.effective_mass_maximization_weight = mass_maximization.optimization_weight;
+    }
   }
 
   // Load retract params from the FSM state configuration if available
@@ -291,7 +253,12 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
         retract.retract_offset = {0.0, 0.0, dist};
       }
     }
-    if(rConf.has("transform_task_stiffness")) rConf("transform_task_stiffness", retract.transform_task_stiffness);
+    if(rConf.has("transform_task_stiffness"))
+    {
+      rConf("transform_task_stiffness", retract.transform_task_stiffness);
+      retract.transform_task_damping = 2.0 * std::sqrt(retract.transform_task_stiffness);
+    }
+    if(rConf.has("transform_task_damping")) rConf("transform_task_damping", retract.transform_task_damping);
     if(rConf.has("transform_task_weight")) rConf("transform_task_weight", retract.transform_task_weight);
     if(rConf.has("posture_task_stiffness")) rConf("posture_task_stiffness", retract.posture_task_stiffness);
     if(rConf.has("posture_task_weight")) rConf("posture_task_weight", retract.posture_task_weight);
@@ -313,63 +280,6 @@ void HammeringTask_Torque::apply_parameters()
     postureTask->stiffness(params_.posture.base_stiffness);
     postureTask->weight(params_.posture.base_weight);
     postureTask->damping(params_.posture.base_damping);
-  }
-
-  if(stabilizerTask)
-  {
-    stabilizerTask->torsoStiffness(params_.stabilizer.torso_stiffness);
-    stabilizerTask->torsoWeight(params_.stabilizer.torso_weight);
-    stabilizerTask->torsoPitch(params_.stabilizer.torso_pitch);
-
-    stabilizerTask->pelvisStiffness(params_.stabilizer.pelvis_stiffness);
-    stabilizerTask->pelvisWeight(params_.stabilizer.pelvis_weight);
-
-    stabilizerTask->dcmGains(params_.stabilizer.dcm_p, params_.stabilizer.dcm_i, params_.stabilizer.dcm_d);
-    stabilizerTask->comStiffness(params_.stabilizer.com_stiffness);
-    stabilizerTask->comWeight(params_.stabilizer.com_weight);
-
-    for(auto t : solver().tasks())
-    {
-      if(t->name() == stabilizerTask->name() + "_Tasks_torso")
-      {
-        auto ot = dynamic_cast<mc_tasks::OrientationTask*>(t);
-        if(ot) ot->damping(params_.stabilizer.torso_damping);
-      }
-      else if(t->name() == stabilizerTask->name() + "_Tasks_pelvis")
-      {
-        auto ot = dynamic_cast<mc_tasks::OrientationTask*>(t);
-        if(ot) ot->damping(params_.stabilizer.pelvis_damping);
-      }
-      else if(t->name() == stabilizerTask->name() + "_Tasks_com")
-      {
-        auto ct = dynamic_cast<mc_tasks::CoMTask*>(t);
-        if(ct) ct->damping(params_.stabilizer.com_damping);
-      }
-    }
-
-    stabilizerTask->contactWeight(params_.stabilizer.contact_weight);
-    stabilizerTask->contactStiffness(params_.stabilizer.contact_stiffness);
-    stabilizerTask->contactDamping(params_.stabilizer.contact_damping);
-    stabilizerTask->copAdmittance(params_.stabilizer.contact_admittance);
-
-    auto c = stabilizerTask->config();
-    c.dfAdmittance = params_.stabilizer.df_admittance;
-    c.dfDamping = params_.stabilizer.df_damping;
-    c.torsoPitch = params_.stabilizer.torso_pitch;
-    c.comDimWeight = params_.stabilizer.com_dim_weight;
-    if(params_.stabilizer.has_com_height)
-    {
-      c.comHeight = params_.stabilizer.com_height;
-    }
-    stabilizerTask->configure(c);
-
-    if(params_.stabilizer.has_com_height)
-    {
-      Eigen::Vector3d com = stabilizerTask->targetCoM();
-      com.z() = params_.stabilizer.com_height;
-      stabilizerTask->staticTarget(com);
-      mc_rtc::log::info("[HammeringTask_Torque] Applied CoM height target: {}", params_.stabilizer.com_height);
-    }
   }
 
   enable_friction_compensation_ = params_.friction.enable;

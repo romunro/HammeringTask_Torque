@@ -28,7 +28,12 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
   {
+    posture->dimWeight(Eigen::VectorXd::Ones(ctl.robot().mb().nrDof()));
     posture->resetJointsSelector(ctl.solver());
+    if(!ctl.stance_posture_.empty())
+    {
+      posture->posture(ctl.stance_posture_);
+    }
     // Capture the starting stiffness and weight so we can ramp them smoothly
     start_stiffness_ = posture->stiffness();
     start_weight_ = posture->weight();
@@ -66,12 +71,9 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
 
   if(button_clicked_ && ctl.number_of_hits < ctl.params_.impact.max_hits)
   {
-    if(ctl.stabilizing_eval_norm < 0.25)
-    {
-      mc_rtc::log::info("[HammeringInitial] Start hammering triggered (stabilizing_eval_norm: {})", ctl.stabilizing_eval_norm);
-      output("BUTTON_CLICKED");
-      return true;
-    }
+    mc_rtc::log::info("[HammeringInitial] Start hammering triggered");
+    output("BUTTON_CLICKED");
+    return true;
   }
 
   return false;

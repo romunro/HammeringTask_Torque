@@ -25,9 +25,9 @@ robots:
     module: object/nail
     init_pos:
       translation:
-      - 0.6
+      - 0.2
+      - 0.4
       - 0.5
-      - 0.9
       rotation:
       - 0
       - 0
@@ -41,19 +41,15 @@ collisions:
 ControlMode: Torque
 
 # Stage 1: Posture task (tuned for torque balancing)
-hrp5_p:
-  posture:
-    stiffness: 100.0
-    damping: 20.0
-    weight: 500.0
-    return_to_posture_time: 5.0
-
 kinova:
   posture:
     stiffness: 100.0
     damping: 20.0
     weight: 500.0
     return_to_posture_time: 5.0
+    arm_nullspace_weight: 0.05
+    arm_nullspace_stiffness: 1.0
+    arm_nullspace_damping: 15.0
 
 kinova_hammer:
   posture:
@@ -61,6 +57,9 @@ kinova_hammer:
     damping: 20.0
     weight: 500.0
     return_to_posture_time: 5.0
+    arm_nullspace_weight: 0.05
+    arm_nullspace_stiffness: 1.0
+    arm_nullspace_damping: 15.0
 
 global_controller_params:
   timestep: 0.005
@@ -75,7 +74,7 @@ global_controller_params:
     stop_hammering_button_name: Stop hammering
     linear_constraint_button_name: Linear constraint activation
     plot_dt: 0.05
-    plot_joint: LWRR
+    plot_joint: joint_1
   quality_of_life:
     bezier_curve_verbose_active: false
     jacobian_verbose_active: false
@@ -105,117 +104,55 @@ global_controller_params:
     Activation_height: 0
     tau_high_mulitplier: 4
     K: 0.5
-    infTorque: true
+    infTorque: false
     filter_cutoff_frequency: 5.0
   hitting_tasks_paramater:
-    bspline_task_weight: 500
+    bspline_task_weight: 1000
     bspline_duration: 2
-    bspline_waypoint_height: 0.4
-    bspline_task_stiffness: 500
-    bspline_task_damping: 150
+    bspline_waypoint_height: 0.2
+    bspline_task_stiffness: 1000 
+    bspline_task_damping: 200
     bspline_dimweight_tx: 1
     bspline_dimweight_ty: 1
     bspline_dimweight_tz: 1
     bspline_dimweight_rx: 0
     bspline_dimweight_ry: 0
     bspline_dimweight_rz: 0
-    vector_orientation_task_weight: 200 
+    vector_orientation_task_weight: 50 
     vector_orientation_task_stiffness: 100
     vector_orientation_task_damping: 20
     curve_constraints:
       final_velocity:
       - 0
       - 0
-      - -0.5 
+      - -0.5
       init_velocity:
       - 0
       - 0
       - 0
     nail_target_position:
-      - 0.6
-      - 0.5
-      - 0.9   
+      - 0.2
+      - 0.4
+      - 0.5   
   mass_maximization:
+    enable: false
     weight: 0.01
     stiffness: 20.0
     damping: 8.94
     optimization_weight: 5.0
-  stabilizer:
-    torso:
-      stiffness: 100.0
-      damping: 25.0
-      weight: 500.0
-      # pitch: -0.05
-    pelvis:
-      stiffness: 100.0
-      damping: 100.0
-      weight: 2000.0
-    dcm:
-      p:
-      - 3.0
-      - 3.0
-      i:
-      - 1.5
-      - 1.5
-      d:
-      - 1.2
-      - 1.2
-    com:
-      stiffness:
-      - 1000.0
-      - 1000.0
-      - 500.0
-      damping:
-      - 70.0
-      - 70.0
-      - 50.0
-      weight: 1000.0
-      dimWeight:
-      - 1.0
-      - 1.0
-      - 0.5
-      height: 0.985
-    contact:
-      weight: 100000.0
-      stiffness:
-      - 1.0
-      - 1.0
-      - 1.0
-      - 1.0
-      - 1.0
-      - 1.0
-      damping:
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
-      admittance:
-      - 0.003
-      - 0.003
-      df_admittance:
-      - 0.0
-      - 0.0
-      - 0.0001
-      df_damping:
-      - 0.0
-      - 0.0
-      - 1.0
 
 states:
   Hammer::Swing:
     base: HammeringSwing
   Hammer::Retract:
     base: HammeringRetract
-    post_impact_get_away_distance: [-0.10, 0, 0.15]
-    transform_task_stiffness: 60.0
-    transform_task_damping: 15.5
+    post_impact_get_away_distance: [-0.05, 0, 0.10]
+    transform_task_stiffness: 40.0
+    transform_task_damping: 12.65
     transform_task_weight: 100.0
-    compliant_ramp_duration: 1.5
-    posture_task_stiffness: 1.0
+    posture_task_stiffness: 10.0
     posture_task_weight: 10.0
-    timeout: 3.5
+    timeout: 2.0
   Hammer::HammeringFSM:
     base: Meta
     transitions:
@@ -243,44 +180,8 @@ transitions:
 init: Hammer::HammeringFSM
 
 ObserverPipelines:
-  name: ObserverPipeline
+- name: ObserverPipeline
   gui: true
   observers:
-  - type: Encoder # Joint state (q, q̇)
-    config:
-      # position: encoderValues  # use real joint positions  (to prevent drift)
-      velocity: encoderVelocities           
-  # - type: Attitude # Orientation (R) from imu data
-  #   update: true
-  # - type: KinematicInertial #Full 6D Pose (R, p) & Velocity from imu data and using the foot frame
-  #   update: true
-  #   config:
-  #     anchorFrame:
-  #       maxAnchorFrameDiscontinuity: 0.05
-  # - type: BodySensor  # Full 6D Pose (R, p) & Velocity from groundtruth in Mujoco (robot-specific, e.g. hrp5_p.yaml)
-  #   update: true
-  #   config:
-  #     bodySensor: FloatingBase
-  # - type: Tilt # Full 6D Pose (R, p) & Velocity nonlinear observer used for walking
-  #   required: true
-  #   update: true
-  #   config:
-  #     leggedOdometry:
-  #       kappa: 10
-  #       lambdaInf: 0.001
-  #       correctContacts: true
-  #       odometryType: Flat
-  #     filterGains:
-  #       initAlpha: 100
-  #       initBeta: 1
-  #       initGamma: 2
-  #       finalAlpha: 100
-  #       finalBeta: 1
-  #       finalGamma: 2
-  #     contacts:
-  #       contactsDetection: Surfaces
-  #       surfacesForContactDetection:
-  #       - RightFootCenter
-  #       - LeftFootCenter
-  #       schmittTriggerLowerPropThreshold: 0.15
-  #       schmittTriggerUpperPropThreshold: 0.30
+  - type: Encoder
+    velocity: encoderVelocities

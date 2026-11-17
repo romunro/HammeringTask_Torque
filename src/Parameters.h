@@ -1,43 +1,12 @@
 #pragma once
 
 #include <Eigen/Core>
-#include <mc_rbdyn/lipm_stabilizer/StabilizerConfiguration.h>
 #include <mc_rtc/Configuration.h>
 #include <SpaceVecAlg/SpaceVecAlg>
 #include <string>
 #include <array>
 #include <vector>
 #include <map>
-
-struct StabilizerParams
-{
-  double torso_stiffness = 50.0;
-  double torso_damping = 25.0;
-  double torso_weight = 300.0;
-  double torso_pitch = -0.05;
-
-  double pelvis_stiffness = 1000.0;
-  double pelvis_damping = 100.0;
-  double pelvis_weight = 2000.0;
-
-  Eigen::Vector2d dcm_p = {3.0, 3.0};
-  Eigen::Vector2d dcm_i = {1.5, 1.5};
-  Eigen::Vector2d dcm_d = {1.2, 1.2};
-
-  Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 500.0};
-  Eigen::Vector3d com_damping = {70.0, 70.0, 50.0};
-  double com_weight = 1000.0;
-  Eigen::Vector3d com_dim_weight = {1.0, 1.0, 0.5};
-  double com_height = 0.94;
-  bool has_com_height = true;
-
-  double contact_weight = 100000.0;
-  sva::MotionVecd contact_stiffness = sva::MotionVecd({1.0, 1.0, 1.0}, {1.0, 1.0, 1.0});
-  sva::MotionVecd contact_damping = sva::MotionVecd({400.0, 400.0, 400.0}, {400.0, 400.0, 400.0});
-  Eigen::Vector2d contact_admittance = {0.003, 0.003};
-  mc_rbdyn::Gains3d df_admittance = {0.0, 0.0, 0.0001};
-  mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 1.0};
-};
 
 struct PostureParams
 {
@@ -47,9 +16,9 @@ struct PostureParams
   
   double return_ramp_duration = 5.0;
 
-  double arm_nullspace_weight = 0.01;
-  double arm_nullspace_stiffness = 100.0;
-  double arm_nullspace_damping = 20.0;
+  double arm_nullspace_weight = 0.05;
+  double arm_nullspace_stiffness = 1.0;
+  double arm_nullspace_damping = 15.0;
 };
 
 struct TrajectoryParams
@@ -68,9 +37,18 @@ struct TrajectoryParams
 
 struct VectorOrientationParams
 {
-  double weight = 200.0;
-  double stiffness = 40.0;
-  double damping = 12.0;
+  double weight = 50.0;
+  double stiffness = 100.0;
+  double damping = 20.0;
+};
+
+struct MassMaximizationParams
+{
+  bool enable = false;
+  double weight = 0.0;
+  double stiffness = 100.0;
+  double damping = 20.0;
+  double optimization_weight = 0.0;
 };
 
 struct ImpulseParams
@@ -145,6 +123,7 @@ struct RetractParams
 {
   Eigen::Vector3d retract_offset = {0.0, 0.0, 0.3};
   double transform_task_stiffness = 100.0;
+  double transform_task_damping = 20.0;
   double transform_task_weight = 100.0;
   double posture_task_stiffness = 1.0;
   double posture_task_weight = 10.0;
@@ -160,21 +139,21 @@ struct ControllerParams
   std::string hammer_head_frame = "Hammer_head";
   std::string nail_frame = "nail";
   std::string nail_robot_name = "nail";
-  std::string main_robot_name = "hrp5_p";
+  std::string main_robot_name = "kinova_hammer";
 
   std::string stop_hammering_button_name = "Stop hammering";
   std::string linear_constraint_button_name = "Linear constraint activation";
   double plot_dt = 0.05;
-  std::string plot_joint = "LWRR";
+  std::string plot_joint = "joint_1";
 
   bool bezier_curve_verbose = false;
   bool jacobian_verbose = false;
   bool enable_friction_compensation = false;
 
-  StabilizerParams stabilizer;
   PostureParams posture;
   TrajectoryParams trajectory;
   VectorOrientationParams vector_orientation;
+  MassMaximizationParams mass_maximization;
   ImpulseParams impulse;
   PeakTorqueCBFParams peak_torque;
   ImpactDetectionParams impact;

@@ -5,14 +5,11 @@
 #include <mc_rtc/gui/plot.h>
 
 #include <mc_solver/DynamicsConstraint.h>
-#include <mc_solver/ContactConstraint.h>
 #include <mc_solver/ImpulseConstraint.h>
 #include <mc_solver/PeakTorqueConstraint.h>
 #include <mc_tasks/PostureTask.h>
 #include <ndcurves/curve_constraint.h>
 
-#include <mc_tasks/lipm_stabilizer/StabilizerTask.h>
-#include <mc_tasks/lipm_stabilizer/Contact.h>
 #include <mc_filter/LowPass.h>
 
 #include <vector>
@@ -32,10 +29,10 @@ struct HammeringTask_Torque_DLLAPI HammeringTask_Torque : public mc_control::fsm
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double dt, const mc_rtc::Configuration & config);
+  ~HammeringTask_Torque() override;
 
   bool run() override;
   void reset(const mc_control::ControllerResetData & reset_data) override;
-  void createObserverPipelines(const mc_rtc::Configuration & config) override;
 
   void load_parameters();
   void apply_parameters();
@@ -86,7 +83,6 @@ public:
   Eigen::Vector3d hammer_tip_actual_position_vector = {0, 0, 0};
   Eigen::Vector3d hammer_tip_actual_position_vector_realrobot = {0, 0, 0};
   Eigen::Vector3d hammer_tip_position_observer_error = {0, 0, 0};
-  Eigen::Vector3d floating_base_position_observer_error = {0, 0, 0};
 
   Eigen::Vector3d hammer_tip_reference_velocity_vector = {0, 0, 0};
   Eigen::Vector3d hammer_tip_reference_position_vector = {0, 0, 0};
@@ -119,28 +115,14 @@ public:
   Eigen::VectorXd tau_imp_derivate_high_limit;
   Eigen::VectorXd end_effector_velocity;
 
-  double stabilizing_eval_norm = 0.0;
-  double stabilizing_speed_norm = 0.0;
-
-  double com_eval_norm = 0.0;
-  double pelvis_eval_norm = 0.0;
-  double torso_eval_norm = 0.0;
-  double contacts_eval_norm = 0.0;
-
   // Solver constraints & tasks
   std::unique_ptr<mc_solver::DynamicsConstraint> dynamicsConstraint;
   std::unique_ptr<mc_solver::ImpulseConstraint> impulseConstraint;
   std::unique_ptr<mc_solver::PeakTorqueConstraint> peakTorqueConstraint;
   bool peak_torque_cbf_active = false;
-  std::unique_ptr<mc_solver::ContactConstraint> contactConstraintSet;
-  std::shared_ptr<mc_tasks::lipm_stabilizer::StabilizerTask> stabilizerTask;
-  mc_rbdyn::lipm_stabilizer::StabilizerConfiguration stabiConf;
 
-  // Robot sensors & doubles
+  // Robot doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;
-  const mc_rbdyn::BodySensor * floatingBaseSensor_ = nullptr;
-  bool is_fixed_base_ = false;
-  bool is_fixed_base() const { return is_fixed_base_; }
 
   std::vector<std::string> mass_maximization_active_joints;
 
@@ -153,7 +135,8 @@ public:
 
   // Joint friction model & compensation
   bool enable_friction_compensation_ = false;
-  bool enable_retract_compliancy = true;
+  bool enable_retract_compliancy = false;
   std::vector<double> sim_friction_torques_;
   std::vector<double> joint_friction_torques_;
+  std::vector<std::vector<double>> stance_posture_;
 };

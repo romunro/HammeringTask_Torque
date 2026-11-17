@@ -2,16 +2,13 @@
 #include <RBDyn/MultiBodyConfig.h>
 #include <RBDyn/Jacobian.h>
 #include <mc_solver/DynamicsConstraint.h>
-#include <mc_solver/ContactConstraint.h>
 #include <mc_rtc/ConfigurationHelpers.h>
-#include <mc_observers/ObserverPipeline.h>
 #include <fmt/format.h>
 #include <cmath>
 #include <algorithm>
 
 HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double dt, const mc_rtc::Configuration & config)
-: mc_control::fsm::Controller(rm, dt, config, Backend::TVM),
-  floatingBaseSensor_(robot().hasBodySensor("FloatingBase") ? &robot().bodySensor("FloatingBase") : nullptr)
+: mc_control::fsm::Controller(rm, dt, config, Backend::TVM)
 {
   config_.load(config);
   load_parameters();
@@ -19,92 +16,25 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   datastore().make<std::string>("ControlMode", params_.control_mode);
   datastore().make<std::string>("Coriolis", "Yes"); 
 
-  bool is_fixed_base = (robot().mb().joint(0).dof() == 0);
-  is_fixed_base_ = is_fixed_base;
-  if(!is_fixed_base)
-  {
-    datastore().make_call(
-        "KinematicAnchorFrame::" + robot().name(),
-        [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
-          sva::PTransformd anchorPose =
-              sva::interpolate(r.surfacePose("RightFootCenter"), r.surfacePose("LeftFootCenter"), 0.5);
-
-          const std::string & rightFootBody = r.surface("RightFootCenter").bodyName();
-          const std::string & leftFootBody = r.surface("LeftFootCenter").bodyName();
-          const sva::MotionVecd & v_rf = r.mbc().bodyVelW[r.bodyIndexByName(rightFootBody)];
-          const sva::MotionVecd & v_lf = r.mbc().bodyVelW[r.bodyIndexByName(leftFootBody)];
-          Eigen::Vector3d p_rf = r.surfacePose("RightFootCenter").translation();
-          Eigen::Vector3d p_lf = r.surfacePose("LeftFootCenter").translation();
-          Eigen::Vector3d p_rBody = r.bodyPosW(rightFootBody).translation();
-          Eigen::Vector3d p_lBody = r.bodyPosW(leftFootBody).translation();
-          Eigen::Vector3d v_rf_point = v_rf.linear() + v_rf.angular().cross(p_rf - p_rBody);
-          Eigen::Vector3d v_lf_point = v_lf.linear() + v_lf.angular().cross(p_lf - p_lBody);
-          Eigen::Vector3d anchorVel = 0.5 * (v_rf_point + v_lf_point);
-
-          return {anchorPose, anchorVel};
-        });
-  }
-  else
-  {
-    datastore().make_call(
-        "KinematicAnchorFrame::" + robot().name(),
-        [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
-          return {r.posW(), Eigen::Vector3d::Zero()};
-        });
-  }
+  datastore().make_call(
+      "KinematicAnchorFrame::" + robot().name(),
+      [](const mc_rbdyn::Robot & r) -> std::pair<sva::PTransformd, Eigen::Vector3d> {
+        return {r.posW(), Eigen::Vector3d::Zero()};
+      });
 
   nail_rot = robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
   nail_normal_vector_world_frame = (nail_rot.transpose() * normal_vector_nail_frame).normalized();
   retract_impact_point = robot(params_.nail_robot_name).frame(params_.nail_frame).position().translation();
 
-  // Contact constraint for feet on ground (acceleration type)
-  if(!is_fixed_base)
-  {
-    contactConstraintSet = std::make_unique<mc_solver::ContactConstraint>(timeStep, mc_solver::ContactConstraint::ContactType::Acceleration);
-    solver().addConstraintSet(contactConstraintSet);
-    addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-    addContact({robot().name(), "ground", "RightFoot", "AllGround"});
-  }
-
-  // Dynamics constraint
+  // Dynamics constraint - ensure QP natively enforces physical robot torque limits [tl <= tau <= tu]
   dynamicsConstraint = std::make_unique<mc_solver::DynamicsConstraint>(
       robots(), robot().robotIndex(), solver().dt(),
-      params_.impulse.damping, params_.impulse.velocity_percentage, params_.impulse.infTorque, true);
+      params_.impulse.damping, params_.impulse.velocity_percentage, false, true);
   solver().addConstraintSet(dynamicsConstraint);
 
   mc_rtc::log::info("[HammeringTask_Torque] Nail normal vector in world frame: {}", nail_normal_vector_world_frame.transpose());
 
-  // LIPM Stabilizer Task (only for floating base bipeds)
-  if(!is_fixed_base)
-  {
-    stabiConf = robot().module().defaultLIPMStabilizerConfiguration();
-    stabiConf.copMaxVel = {{3., 3., 3.}, {0.1, 0.1, 0.1}};
-
-    stabilizerTask = std::make_shared<mc_tasks::lipm_stabilizer::StabilizerTask>(
-        solver().robots(),
-        solver().realRobots(),
-        robot().robotIndex(),
-        stabiConf.leftFootSurface,
-        stabiConf.rightFootSurface,
-        stabiConf.torsoBodyName,
-        solver().dt());
-
-    stabilizerTask->reset();
-    stabilizerTask->configure(stabiConf);
-    solver().addTask(stabilizerTask);
-
-    apply_parameters();
-
-    auto ext_wrench_conf = stabilizerTask->externalWrenchConfiguration();
-    ext_wrench_conf.addExpectedCoMOffset = true;
-    ext_wrench_conf.modifyCoMErr = true;
-    ext_wrench_conf.modifyZMPErr = true;
-    stabilizerTask->externalWrenchConfiguration(ext_wrench_conf);
-  }
-  else
-  {
-    apply_parameters();
-  }
+  apply_parameters();
 
   double fc = params_.impulse.filter_cutoff_frequency > 0.0 ? params_.impulse.filter_cutoff_frequency : 5.0;
   filter_cutoff_period_ = 1.0 / (2.0 * M_PI * fc);
@@ -151,47 +81,25 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
     selected_plot_joint_ = robot().refJointOrder().front();
   }
 
-  if(is_fixed_base_)
-  {
-    mass_maximization_active_joints = robot().refJointOrder();
-  }
-  else
-  {
-    mass_maximization_active_joints = {
-        "LCY" , "LCR" , "LCP" , "LKP" , "LAP" , "LAR" ,
-        "RCY" , "RCR" , "RCP" , "RKP" , "RAP" , "RAR" ,
-        "WP"  , "WR"  , "WY"  , "HY"  , "HP"  ,
-        "LSC" , "LSP" , "LSR" , "LSY" , "LEP" , "LWRY", "LWRR", "LWRP", "LHDY",
-        "RSC" , "RSP" , "RSR" , "RSY" , "REP" , "RWRY", "RWRR", "RWRP", "RHDY"
-    };
-  }
+  mass_maximization_active_joints = robot().refJointOrder();
 
   add_logs();
   addToGUI();
-  if(is_fixed_base_)
-  {
-    mc_rtc::log::success("HammeringTask_Torque initialized for fixed-base robot in torque control (LIPM stabilizer bypassed).");
-  }
-  else
-  {
-    mc_rtc::log::success("HammeringTask_Torque initialized with LIPM stabilizer and torque control.");
-  }
+  mc_rtc::log::success("HammeringTask_Torque initialized for Kinova arm in torque control.");
+}
+
+HammeringTask_Torque::~HammeringTask_Torque()
+{
+  executor_.teardown(*this);
 }
 
 bool HammeringTask_Torque::run()
 {
   comparisonRobots_->robot().mbc().q = realRobot().mbc().q;
 
-  // Set floating base pose and velocities from body sensor ground truth (if available) or robot kinematics
-  if(floatingBaseSensor_)
+  comparisonRobots_->robot().posW(robot().posW());
+  if(robot().mb().joint(0).type() == rbd::Joint::Type::Free)
   {
-    comparisonRobots_->robot().posW(sva::PTransformd(floatingBaseSensor_->orientation(), floatingBaseSensor_->position()));
-    comparisonRobots_->robot().velW(sva::MotionVecd(floatingBaseSensor_->angularVelocity(), floatingBaseSensor_->linearVelocity()));
-    comparisonRobots_->robot().accW(sva::MotionVecd(floatingBaseSensor_->angularAcceleration(), floatingBaseSensor_->linearAcceleration()));
-  }
-  else
-  {
-    comparisonRobots_->robot().posW(robot().posW());
     comparisonRobots_->robot().velW(robot().velW());
     comparisonRobots_->robot().accW(robot().accW());
   }
@@ -208,10 +116,6 @@ bool HammeringTask_Torque::run()
   hammer_tip_actual_velocity_vector = robot().frame(params_.hammer_head_frame).velocity().linear();
 
   hammer_tip_position_observer_error = hammer_tip_actual_position_vector - hammer_tip_actual_position_vector_realrobot;
-  floating_base_position_observer_error = comparisonRobots_->robot().posW().translation() - robot().posW().translation();
-
-  stabilizing_speed_norm = stabilizerTask ? stabilizerTask->speed().norm() : 0.0;
-  stabilizing_eval_norm = stabilizerTask ? stabilizerTask->eval().norm() : 0.0;
 
   // Jacobians for hammer head
   rbd::Jacobian jac(robot().mb(), params_.hammer_head_frame);
@@ -294,15 +198,8 @@ bool HammeringTask_Torque::run()
     tau_imp_true_force.setZero();
   }
 
-  // Floating base DOFs are unactuated and do not contribute to joint impulsive torques
-  int fbDofs = robot().mb().joint(0).dof();
-  Eigen::VectorXd q_d_arm = q_d;
-  Eigen::VectorXd q_dd_arm = q_dd;
-  if(fbDofs > 0 && q_d_arm.size() >= fbDofs)
-  {
-    q_d_arm.head(fbDofs).setZero();
-    q_dd_arm.head(fbDofs).setZero();
-  }
+  const Eigen::VectorXd & q_d_arm = q_d;
+  const Eigen::VectorXd & q_dd_arm = q_dd;
 
   tau_imp = (-1.0f * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * q_d_arm;
   tau_imp_act = (-1.0f * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
@@ -418,13 +315,11 @@ bool HammeringTask_Torque::run()
     if(enable_friction_compensation_)
     {
       double tau_cmd = robot().mbc().jointTorque[jIndex][0] + Tf;
-      // Safety clamp to robot joint torque limits
-      auto dof = robot().mb().jointPosInDof(jIndex);
+      // Clamp to robot joint torque limits so feedforward friction cannot push beyond bounds
+      auto dof = robot().mb().jointPosInDof(static_cast<int>(jIndex));
       if(robot().tvmRobot().limits().tl.size() > dof && robot().tvmRobot().limits().tu.size() > dof)
       {
-        double tl = robot().tvmRobot().limits().tl(dof);
-        double tu = robot().tvmRobot().limits().tu(dof);
-        tau_cmd = std::clamp(tau_cmd, tl, tu);
+        tau_cmd = std::clamp(tau_cmd, robot().tvmRobot().limits().tl(dof), robot().tvmRobot().limits().tu(dof));
       }
       robot().mbc().jointTorque[jIndex][0] = tau_cmd;
     }
@@ -475,72 +370,18 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
 
   comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   mc_control::fsm::Controller::reset(reset_data);
-  if(stabilizerTask)
-  {
-    stabilizerTask->reset();
-  }
   apply_parameters();
+
+  auto postureTask = getPostureTask(robot().name());
+  if(postureTask)
+  {
+    stance_posture_ = postureTask->posture();
+  }
 
   joint_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
   sim_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
 
-  bool is_fixed_base = (robot().mb().joint(0).dof() == 0);
-  is_fixed_base_ = is_fixed_base;
-  if(!is_fixed_base)
-  {
-    addContact({robot().name(), "ground", "LeftFoot", "AllGround"});
-    addContact({robot().name(), "ground", "RightFoot", "AllGround"});
-  }
-
   mc_rtc::log::info("[HammeringTask_Torque] Controller reset complete.");
-}
-
-void HammeringTask_Torque::createObserverPipelines(const mc_rtc::Configuration & config)
-{
-  const auto & cfg = this->config_.has("ObserverPipelines") ? this->config_ : config;
-  if(!cfg.has("ObserverPipelines"))
-  {
-    mc_control::fsm::Controller::createObserverPipelines(cfg);
-    return;
-  }
-  auto pipelineConfigs = mc_rtc::fromVectorOrElement(cfg, "ObserverPipelines", std::vector<mc_rtc::Configuration>{});
-  for(const auto & pipelineConfig : pipelineConfigs)
-  {
-    observerPipelines_.emplace_back(*this);
-    auto & pipeline = observerPipelines_.back();
-    std::string name = pipelineConfig("name", std::string("ObserverPipeline"));
-    bool gui = pipelineConfig("gui", false);
-    bool log = pipelineConfig("log", true);
-    auto observersConfs = mc_rtc::fromVectorOrElement(pipelineConfig, "observers", std::vector<mc_rtc::Configuration>{});
-
-    std::string json = fmt::format("{{\"name\":\"{}\",\"gui\":{},\"log\":{},\"observers\":[",
-                                   name, gui ? "true" : "false", log ? "true" : "false");
-    bool first = true;
-    for(const auto & obs : observersConfs)
-    {
-      std::string type = obs("type", std::string(""));
-      if(type == "BodySensor")
-      {
-        std::string sensor = obs.has("config") && obs("config").has("bodySensor") ?
-            obs("config")("bodySensor", std::string("FloatingBase")) : "FloatingBase";
-        if(!robot().hasBodySensor(sensor))
-        {
-          mc_rtc::log::info("[HammeringTask_Torque] Robot {}: skipping BodySensor observer for missing '{}'",
-                            robot().name(), sensor);
-          continue;
-        }
-      }
-      if(!first) { json += ","; }
-      json += obs.dump();
-      first = false;
-    }
-    json += "]}";
-
-    auto clean_config = mc_rtc::Configuration::fromData(json);
-    pipeline.create(clean_config, timeStep);
-    if(log) { pipeline.addToLogger(logger()); }
-    if(gui) { pipeline.addToGUI(*gui()); }
-  }
 }
 
 int HammeringTask_Torque::get_dof(const std::string & jname) const

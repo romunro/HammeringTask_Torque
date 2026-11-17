@@ -23,32 +23,20 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer tip reference bezier velocity [m/s]", this, [this]() { return hammer_tip_reference_velocity_vector; });
   logger().addLogEntry("Hammer tip position [m]", this, [this]() { return hammer_tip_actual_position_vector; });
   logger().addLogEntry("Hammer tip position real robot [m]", this, [this]() { return hammer_tip_actual_position_vector_realrobot; });
-  if(floatingBaseSensor_)
-  {
-    logger().addLogEntry("floating base body sensor_position", this, [this]() { return floatingBaseSensor_->position(); });
-    logger().addLogEntry("floating base body sensor_orientation", this, [this]() { return floatingBaseSensor_->orientation(); });
-    logger().addLogEntry("floating base body sensor_linearvelocity", this, [this]() { return floatingBaseSensor_->linearVelocity(); });
-    logger().addLogEntry("floating base body sensor_angularvelocity", this, [this]() { return floatingBaseSensor_->angularVelocity(); });
-    logger().addLogEntry("floating base body sensor_linearacceleration", this, [this]() { return floatingBaseSensor_->linearAcceleration(); });
-    logger().addLogEntry("floating base body sensor_angularacceleration", this, [this]() { return floatingBaseSensor_->angularAcceleration(); });
-  }
-  logger().addLogEntry("floating base observer error position", this, [this]() { return floating_base_position_observer_error; });
-  logger().addLogEntry("Robot left hand force sensor", this, [this]() -> Eigen::Vector3d {
-    if(robot().hasForceSensor("LeftHandForceSensor"))
-    {
-      return robot().forceSensor("LeftHandForceSensor").force();
-    }
+  logger().addLogEntry("Robot force sensor", this, [this]() -> Eigen::Vector3d {
     if(robot().hasForceSensor("EEForceSensor"))
     {
       return robot().forceSensor("EEForceSensor").force();
+    }
+    if(robot().hasForceSensor("LeftHandForceSensor"))
+    {
+      return robot().forceSensor("LeftHandForceSensor").force();
     }
     return Eigen::Vector3d::Zero();
   });
   logger().addLogEntry("Hammer tip observer error position", this, [this]() { return hammer_tip_position_observer_error; });
   logger().addLogEntry("Projected momentum of hammer tip [kgm/s]", this, [this]() { return projected_momentum_of_hammer_tip; });
   logger().addLogEntry("bspline_active", this, [this]() { return 100 * bspline_active_; });
-  logger().addLogEntry("Stabilizing_speed_norm", this, [this]() { return stabilizing_speed_norm; });
-  logger().addLogEntry("Stabilizing_eval_norm", this, [this]() { return stabilizing_eval_norm; });
   logger().addLogEntry("Completed_trajectories", this, [this]() { return trajectories_executed; });
   logger().addLogEntry("Number of hits", this, [this]() { return number_of_hits; });
 
@@ -382,9 +370,5 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("peak_torque_cbf_buffer_seq", this, [this]() {
     return peakTorqueConstraint ? peakTorqueConstraint->updateSeq() : 0;
   });
-  logger().addLogEntry("com_eval_norm", this, [&, this]() { return com_eval_norm; });
-  logger().addLogEntry("pelvis_eval_norm", this, [&, this]() { return pelvis_eval_norm; });
-  logger().addLogEntry("torso_eval_norm", this, [&, this]() { return torso_eval_norm; });
-  logger().addLogEntry("contacts_eval_norm", this, [&, this]() { return contacts_eval_norm; });
 }
 

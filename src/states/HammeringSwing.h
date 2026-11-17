@@ -19,6 +19,9 @@ private:
   std::shared_ptr<mc_tasks::BSplineTrajectoryTask> bspline_task_;
   std::shared_ptr<mc_tasks::VectorOrientationTask> vector_orientation_task_;
 
+  Eigen::Vector3d initial_head_vector_ = Eigen::Vector3d::UnitX();
+  Eigen::Vector3d final_head_vector_ = -Eigen::Vector3d::UnitZ();
+
   ndcurves::curve_constraints<Eigen::Vector3d> curve_constraints_;
   Eigen::Vector3d nail_point_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d end_point_ = Eigen::Vector3d::Zero();
