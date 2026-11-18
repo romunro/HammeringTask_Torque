@@ -1,6 +1,7 @@
 #include "Parameters.h"
 #include "HammeringTask_Torque.h"
 #include <mc_tasks/OrientationTask.h>
+#include <filesystem>
 
 void ControllerParams::load(const mc_rtc::Configuration & config)
 {
@@ -27,11 +28,10 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
   {
     auto f = gp("friction");
     if(f.has("enable")) f("enable", friction.enable);
-    if(f.has("tau_c")) f("tau_c", friction.tau_c);
-    if(f.has("f_v")) f("f_v", friction.f_v);
-    if(f.has("v_th")) f("v_th", friction.v_th);
     if(f.has("use_ref_vel")) f("use_ref_vel", friction.use_ref_vel);
-    if(f.has("joints")) f("joints", friction.joints);
+    if(f.has("coulomb")) f("coulomb", friction.coulomb);
+    if(f.has("viscous")) f("viscous", friction.viscous);
+    if(f.has("velocity_threshold")) f("velocity_threshold", friction.velocity_threshold);
   }
 
   if(gp.has("enable_friction_compensation"))
@@ -86,9 +86,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(hc.has("filter_cutoff_frequency")) hc("filter_cutoff_frequency", impulse.filter_cutoff_frequency);
   }
 
-  if(gp.has("peak_torque_cbf"))
-  {
-    auto pt = gp("peak_torque_cbf");
+  auto load_peak_torque = [this](const mc_rtc::Configuration & pt) {
     if(pt.has("enable")) pt("enable", peak_torque.enable);
     if(pt.has("gamma")) pt("gamma", peak_torque.gamma);
     if(pt.has("torque_limit_multiplier")) pt("torque_limit_multiplier", peak_torque.torque_limit_multiplier);
@@ -128,6 +126,51 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(pt.has("impact_limits"))
     {
       pt("impact_limits", peak_torque.impact_limits);
+    }
+  };
+
+  if(gp.has("peak_torque_cbf"))
+  {
+    load_peak_torque(gp("peak_torque_cbf"));
+  }
+  if(config.has("peak_torque_cbf"))
+  {
+    load_peak_torque(config("peak_torque_cbf"));
+  }
+  for(const auto & rk : {std::string("kinova_hammer"), std::string("kinova"), main_robot_name})
+  {
+    if(config.has(rk) && config(rk).has("peak_torque_cbf"))
+    {
+      load_peak_torque(config(rk)("peak_torque_cbf"));
+    }
+  }
+
+  // Fallback to installed robot-specific configuration if per-joint parameters are not yet populated
+  if(peak_torque.joint_friction.empty() || peak_torque.impact_limits.empty())
+  {
+    std::vector<std::string> search_paths = {
+      "/home/ronan/Projects/install/lib/mc_controller/HammeringTask_Torque/kinova_hammer.yaml",
+      "/home/ronan/Projects/src/mc_kinova/etc/controllers/HammeringTask_Torque/kinova_hammer.yaml"
+    };
+    for(const auto & sp : search_paths)
+    {
+      if(std::filesystem::exists(sp))
+      {
+        try
+        {
+          mc_rtc::Configuration rob_cfg(sp);
+          if(rob_cfg.has("peak_torque_cbf"))
+          {
+            load_peak_torque(rob_cfg("peak_torque_cbf"));
+            mc_rtc::log::info("[Parameters] Successfully loaded robot-specific peak_torque_cbf from {}", sp);
+            break;
+          }
+        }
+        catch(const std::exception & e)
+        {
+          mc_rtc::log::warning("[Parameters] Failed loading {}: {}", sp, e.what());
+        }
+      }
     }
   }
 
@@ -263,6 +306,9 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(rConf.has("posture_task_stiffness")) rConf("posture_task_stiffness", retract.posture_task_stiffness);
     if(rConf.has("posture_task_weight")) rConf("posture_task_weight", retract.posture_task_weight);
     if(rConf.has("timeout")) rConf("timeout", retract.timeout);
+    if(rConf.has("compliant_dwell_t")) rConf("compliant_dwell_t", retract.compliant_dwell_t);
+    if(rConf.has("enable_gravity_comp_bounce")) rConf("enable_gravity_comp_bounce", retract.enable_gravity_comp_bounce);
+    if(rConf.has("enable_compliant_bounce")) rConf("enable_compliant_bounce", retract.enable_compliant_bounce);
     if(rConf.has("compliant_ramp_duration")) rConf("compliant_ramp_duration", retract.compliant_ramp_duration);
   }
 }
@@ -283,4 +329,20 @@ void HammeringTask_Torque::apply_parameters()
   }
 
   enable_friction_compensation_ = params_.friction.enable;
+  enable_retract_compliancy = params_.retract.enable_compliant_bounce;
+  enable_gravity_comp_bounce_ = params_.retract.enable_gravity_comp_bounce;
+
+  size_t n_joints = robot().refJointOrder().size();
+  if(params_.friction.coulomb.size() < n_joints)
+  {
+    params_.friction.coulomb.resize(n_joints, 2.8);
+  }
+  if(params_.friction.viscous.size() < n_joints)
+  {
+    params_.friction.viscous.resize(n_joints, 2.416);
+  }
+  if(params_.friction.velocity_threshold.size() < n_joints)
+  {
+    params_.friction.velocity_threshold.resize(n_joints, 0.0349);
+  }
 }

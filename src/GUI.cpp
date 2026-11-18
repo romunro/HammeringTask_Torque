@@ -1,11 +1,13 @@
 #include "HammeringTask_Torque.h"
 
+#include <mc_rbdyn/rpy_utils.h>
 #include <mc_rtc/gui/NumberInput.h>
 #include <mc_rtc/gui/ArrayInput.h>
 #include <mc_rtc/gui/ComboInput.h>
 #include <mc_rtc/gui/Label.h>
 #include <mc_rtc/gui/Checkbox.h>
 #include <mc_rtc/gui/Transform.h>
+#include <mc_rtc/gui/Button.h>
 #include <mc_rtc/gui/plot.h>
 
 void HammeringTask_Torque::addToGUI()
@@ -54,7 +56,109 @@ void HammeringTask_Torque::addToGUI()
       [this](double w) { params_.trajectory.weight = w; }),
     mc_rtc::gui::ArrayInput("Dimension Weights [rx, ry, rz, tx, ty, tz]",
       [this]() { return params_.trajectory.dimweights; },
-      [this](const Eigen::Vector6d & dw) { params_.trajectory.dimweights = dw; })
+      [this](const Eigen::Vector6d & dw) { params_.trajectory.dimweights = dw; }),
+    mc_rtc::gui::Checkbox("Enable 6-DOF End-Effector Jog",
+      [this]() { return ee_jog_enabled_; },
+      [this]() { enable_ee_jog(!ee_jog_enabled_); }),
+    mc_rtc::gui::Transform("End-Effector 6-DOF Target",
+      [this]() -> const sva::PTransformd & {
+        if(!ee_jog_enabled_)
+        {
+          const_cast<HammeringTask_Torque *>(this)->ee_jog_target_pose_ =
+              this->robot().frame(params_.hammer_head_frame).position();
+        }
+        return ee_jog_target_pose_;
+      },
+      [this](const sva::PTransformd & tf) {
+        if(!ee_jog_enabled_)
+        {
+          enable_ee_jog(true);
+        }
+        ee_jog_target_pose_ = tf;
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->target(ee_jog_target_pose_);
+        }
+      }),
+    mc_rtc::gui::ArrayInput("Jog Target Position [X, Y, Z] (m)", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d {
+        if(!ee_jog_enabled_)
+        {
+          const_cast<HammeringTask_Torque *>(this)->ee_jog_target_pose_ =
+              this->robot().frame(params_.hammer_head_frame).position();
+        }
+        return ee_jog_target_pose_.translation();
+      },
+      [this](const Eigen::Vector3d & pos) {
+        if(!ee_jog_enabled_)
+        {
+          enable_ee_jog(true);
+        }
+        ee_jog_target_pose_.translation() = pos;
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->target(ee_jog_target_pose_);
+        }
+      }),
+    mc_rtc::gui::ArrayInput("Jog Target RPY [r, p, y] (deg)", {"r", "p", "y"},
+      [this]() -> Eigen::Vector3d {
+        if(!ee_jog_enabled_)
+        {
+          const_cast<HammeringTask_Torque *>(this)->ee_jog_target_pose_ =
+              this->robot().frame(params_.hammer_head_frame).position();
+        }
+        return mc_rbdyn::rpyFromMat(ee_jog_target_pose_.rotation()) * 180.0 / M_PI;
+      },
+      [this](const Eigen::Vector3d & rpy_deg) {
+        if(!ee_jog_enabled_)
+        {
+          enable_ee_jog(true);
+        }
+        Eigen::Vector3d rpy_rad = rpy_deg * M_PI / 180.0;
+        ee_jog_target_pose_.rotation() = mc_rbdyn::rpyToMat(rpy_rad);
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->target(ee_jog_target_pose_);
+        }
+      }),
+    mc_rtc::gui::NumberInput("Jog Task Stiffness",
+      [this]() { return ee_jog_stiffness_; },
+      [this](double s) {
+        ee_jog_stiffness_ = std::max(0.1, s);
+        ee_jog_damping_ = 2.0 * std::sqrt(ee_jog_stiffness_);
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->stiffness(ee_jog_stiffness_);
+          ee_jog_task_->damping(ee_jog_damping_);
+        }
+      }),
+    mc_rtc::gui::NumberInput("Jog Task Damping",
+      [this]() { return ee_jog_damping_; },
+      [this](double d) {
+        ee_jog_damping_ = std::max(0.0, d);
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->damping(ee_jog_damping_);
+        }
+      }),
+    mc_rtc::gui::NumberInput("Jog Task Weight",
+      [this]() { return ee_jog_weight_; },
+      [this](double w) {
+        ee_jog_weight_ = std::max(1.0, w);
+        if(ee_jog_task_)
+        {
+          ee_jog_task_->weight(ee_jog_weight_);
+        }
+      }),
+    mc_rtc::gui::Button("Set Hitting Target [X, Y, Z] from Current End-Effector",
+      [this]() {
+        params_.trajectory.nail_target_position =
+            this->robot().frame(params_.hammer_head_frame).position().translation();
+        mc_rtc::log::info("[GUI] Updated Hitting Target [X, Y, Z] to current End-Effector position: [{:.4f}, {:.4f}, {:.4f}]",
+                          params_.trajectory.nail_target_position.x(),
+                          params_.trajectory.nail_target_position.y(),
+                          params_.trajectory.nail_target_position.z());
+      })
   );
 
   // 1.5 Global Posture Task
@@ -68,10 +172,38 @@ void HammeringTask_Torque::addToGUI()
       }),
     mc_rtc::gui::NumberInput("Weight",
       [this]() { return params_.posture.base_weight; },
-      [this](double v) { params_.posture.base_weight = std::max(0.0, v); apply_parameters(); })
-    , mc_rtc::gui::NumberInput("Return Ramp Duration [s]",
+      [this](double v) { params_.posture.base_weight = std::max(0.0, v); apply_parameters(); }),
+    mc_rtc::gui::NumberInput("Return Ramp Duration [s]",
       [this]() { return params_.posture.return_ramp_duration; },
-      [this](double v) { params_.posture.return_ramp_duration = std::max(0.0, v); })
+      [this](double v) { params_.posture.return_ramp_duration = std::max(0.0, v); }),
+    mc_rtc::gui::Button("Set Return Static Position from Current Pose",
+      [this]() {
+        if(ee_jog_enabled_)
+        {
+          enable_ee_jog(false);
+        }
+        stance_posture_ = robot().mbc().q;
+        auto posture = getPostureTask(robot().name());
+        if(posture)
+        {
+          posture->posture(stance_posture_);
+        }
+        mc_rtc::log::info("[GUI] Return static position set from current joint configuration.");
+      }),
+    mc_rtc::gui::Button("Reset Return Static Position to Default Stance",
+      [this]() {
+        if(ee_jog_enabled_)
+        {
+          enable_ee_jog(false);
+        }
+        auto posture = getPostureTask(robot().name());
+        if(posture)
+        {
+          posture->target(robot().module().stance());
+          stance_posture_ = posture->posture();
+        }
+        mc_rtc::log::info("[GUI] Return static position reset to robot module default stance.");
+      })
   );
 
   // 2. Impulse Constraint configuration
@@ -205,18 +337,18 @@ void HammeringTask_Torque::addToGUI()
     mc_rtc::gui::Checkbox("Enable Friction Compensation",
       [this]() { return enable_friction_compensation_; },
       [this]() { enable_friction_compensation_ = !enable_friction_compensation_; }),
-    mc_rtc::gui::NumberInput("Coulomb Friction tau_c [Nm]",
-      [this]() { return params_.friction.tau_c; },
-      [this](double v) { params_.friction.tau_c = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("Viscous Friction f_v [Nm/(rad/s)]",
-      [this]() { return params_.friction.f_v; },
-      [this](double v) { params_.friction.f_v = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("Velocity Threshold v_th [rad/s]",
-      [this]() { return params_.friction.v_th; },
-      [this](double v) { params_.friction.v_th = std::max(1e-4, v); }),
     mc_rtc::gui::Checkbox("Use Reference Velocity (Feedforward)",
       [this]() { return params_.friction.use_ref_vel; },
-      [this]() { params_.friction.use_ref_vel = !params_.friction.use_ref_vel; })
+      [this]() { params_.friction.use_ref_vel = !params_.friction.use_ref_vel; }),
+    mc_rtc::gui::ArrayInput("Coulomb Friction [Nm]", robot().refJointOrder(),
+      [this]() { return params_.friction.coulomb; },
+      [this](const std::vector<double> & v) { params_.friction.coulomb = v; }),
+    mc_rtc::gui::ArrayInput("Viscous Friction [Nm/(rad/s)]", robot().refJointOrder(),
+      [this]() { return params_.friction.viscous; },
+      [this](const std::vector<double> & v) { params_.friction.viscous = v; }),
+    mc_rtc::gui::ArrayInput("Velocity Threshold [rad/s]", robot().refJointOrder(),
+      [this]() { return params_.friction.velocity_threshold; },
+      [this](const std::vector<double> & v) { params_.friction.velocity_threshold = v; })
   );
 
   // 5. Mass Maximization configuration & telemetry
@@ -243,6 +375,12 @@ void HammeringTask_Torque::addToGUI()
 
   // 6. Retract Phase configuration
   this->gui()->addElement({"Hammering task", "Retract Phase"},
+    mc_rtc::gui::NumberInput("compliant dwell t =",
+      [this]() { return params_.retract.compliant_dwell_t; },
+      [this](double v) { params_.retract.compliant_dwell_t = std::max(0.0, v); }),
+    mc_rtc::gui::Checkbox("Toggle Gravity Compensation in Bounce",
+      [this]() { return enable_gravity_comp_bounce_; },
+      [this]() { enable_gravity_comp_bounce_ = !enable_gravity_comp_bounce_; }),
     mc_rtc::gui::Checkbox("Enable Compliant Bounce", 
       [this]() { return enable_retract_compliancy; },
       [this]() { enable_retract_compliancy = !enable_retract_compliancy; }),

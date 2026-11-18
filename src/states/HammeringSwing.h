@@ -21,6 +21,11 @@ private:
 
   Eigen::Vector3d initial_head_vector_ = Eigen::Vector3d::UnitX();
   Eigen::Vector3d final_head_vector_ = -Eigen::Vector3d::UnitZ();
+  Eigen::Vector3d apex_head_vector_ = -Eigen::Vector3d::UnitZ();
+
+  bool downswing_detected_ = false;
+  double downswing_time_elapsed_ = 0.0;
+  double downswing_duration_ = 1.0;
 
   ndcurves::curve_constraints<Eigen::Vector3d> curve_constraints_;
   Eigen::Vector3d nail_point_ = Eigen::Vector3d::Zero();

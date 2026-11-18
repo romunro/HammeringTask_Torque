@@ -8,6 +8,7 @@
 #include <mc_solver/ImpulseConstraint.h>
 #include <mc_solver/PeakTorqueConstraint.h>
 #include <mc_tasks/PostureTask.h>
+#include <mc_tasks/TransformTask.h>
 #include <ndcurves/curve_constraint.h>
 
 #include <mc_filter/LowPass.h>
@@ -53,8 +54,17 @@ public:
   ControllerParams params_;
   mc_rtc::Configuration config_;
 
+  // 6-DOF End-Effector Jogging & Targeting Controls
+  std::shared_ptr<mc_tasks::TransformTask> ee_jog_task_;
+  sva::PTransformd ee_jog_target_pose_ = sva::PTransformd::Identity();
+  bool ee_jog_enabled_ = false;
+  double ee_jog_stiffness_ = 150.0;
+  double ee_jog_damping_ = 24.5;
+  double ee_jog_weight_ = 5000.0;
+  void enable_ee_jog(bool enable);
+
   // Frame alignments
-  const Eigen::Vector3d normal_vector_to_align_in_hammerhead_frame = {1, 0, 0};
+  Eigen::Vector3d normal_vector_to_align_in_hammerhead_frame = {1, 0, 0};
   const Eigen::Vector3d normal_vector_nail_frame = {0, 0, 1};
   Eigen::Matrix3d nail_rot = Eigen::Matrix3d::Identity();
   Eigen::Vector3d nail_normal_vector_world_frame = {0, 0, 0};
@@ -135,7 +145,9 @@ public:
 
   // Joint friction model & compensation
   bool enable_friction_compensation_ = false;
-  bool enable_retract_compliancy = false;
+  bool enable_retract_compliancy = true;
+  bool in_bounce_phase_ = false;
+  bool enable_gravity_comp_bounce_ = true;
   std::vector<double> sim_friction_torques_;
   std::vector<double> joint_friction_torques_;
   std::vector<std::vector<double>> stance_posture_;

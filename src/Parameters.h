@@ -111,21 +111,23 @@ struct ImpactDetectionParams
 
 struct FrictionParams
 {
-  bool enable = false;
-  double tau_c = 0.5;   // Coulomb friction torque [Nm]
-  double f_v = 0.0;     // Viscous friction coefficient [Nm/(rad/s)]
-  double v_th = 0.02;   // Velocity smoothing threshold [rad/s]
+  bool enable = false; // Disabled by default
   bool use_ref_vel = true; // Use reference/controller velocity (pure feedforward)
-  std::vector<std::string> joints; // Joints to compensate (empty = all)
+  std::vector<double> coulomb = {2.8, 2.8, 2.8, 2.8, 1.25, 1.25, 1.25}; // Per-joint Coulomb friction [Nm]
+  std::vector<double> viscous = {2.416, 2.416, 2.416, 2.416, 1.100, 1.100, 1.100}; // Per-joint viscous friction [Nm/(rad/s)]
+  std::vector<double> velocity_threshold = {0.0349, 0.0349, 0.0349, 0.0349, 0.0349, 0.0349, 0.0349}; // Per-joint velocity smoothing threshold [rad/s]
 };
 
 struct RetractParams
 {
-  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.3};
-  double transform_task_stiffness = 100.0;
-  double transform_task_damping = 20.0;
+  double compliant_dwell_t = 0.15; // Compliant dwell duration [s]
+  bool enable_gravity_comp_bounce = true; // Toggle gravity compensation in bounce (default: true)
+  bool enable_compliant_bounce = true; // Enable compliant bounce ramp
+  Eigen::Vector3d retract_offset = {-0.05, 0.0, 0.10};
+  double transform_task_stiffness = 40.0;
+  double transform_task_damping = 12.65;
   double transform_task_weight = 100.0;
-  double posture_task_stiffness = 1.0;
+  double posture_task_stiffness = 10.0;
   double posture_task_weight = 10.0;
   double compliant_ramp_duration = 1.5;
   bool show_target = false;

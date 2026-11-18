@@ -25,9 +25,9 @@ robots:
     module: object/nail
     init_pos:
       translation:
-      - 0.2
-      - 0.4
-      - 0.5
+      - 0.52
+      - 0.25
+      - 0.30
       rotation:
       - 0
       - 0
@@ -46,30 +46,29 @@ kinova:
     stiffness: 100.0
     damping: 20.0
     weight: 500.0
-    return_to_posture_time: 5.0
+    return_to_posture_time: 0.00
     arm_nullspace_weight: 0.05
     arm_nullspace_stiffness: 1.0
-    arm_nullspace_damping: 15.0
+    arm_nullspace_damping: 2.0
 
 kinova_hammer:
   posture:
     stiffness: 100.0
     damping: 20.0
     weight: 500.0
-    return_to_posture_time: 5.0
+    return_to_posture_time: 0.00
     arm_nullspace_weight: 0.05
-    arm_nullspace_stiffness: 1.0
-    arm_nullspace_damping: 15.0
+    arm_nullspace_stiffness: 5.0
+    arm_nullspace_damping: 4.0
 
 global_controller_params:
   timestep: 0.005
   friction:
-    enable: true
-    tau_c: 0.2
-    f_v: 0.0
-    v_th: 0.04
+    enable: false
     use_ref_vel: true
-    joints: []
+    coulomb: [2.8, 2.8, 2.8, 2.8, 1.25, 1.25, 1.25]
+    viscous: [2.416, 2.416, 2.416, 2.416, 1.100, 1.100, 1.100]
+    velocity_threshold: [0.0349, 0.0349, 0.0349, 0.0349, 0.0349, 0.0349, 0.0349]
   gui:
     stop_hammering_button_name: Stop hammering
     linear_constraint_button_name: Linear constraint activation
@@ -82,8 +81,8 @@ global_controller_params:
     Hammer_Head_frame: Hammer_head
     nail: nail
   impact_detection:
-    nail_impact_force_threshold: 100
-    sensor_impact_force_threshold: 200
+    nail_impact_force_threshold: 50
+    sensor_impact_force_threshold: 80
     max_number_of_hits: 5
   peak_torque_cbf:
     enable: true
@@ -107,33 +106,33 @@ global_controller_params:
     infTorque: false
     filter_cutoff_frequency: 5.0
   hitting_tasks_paramater:
-    bspline_task_weight: 1000
-    bspline_duration: 2
-    bspline_waypoint_height: 0.2
-    bspline_task_stiffness: 1000 
-    bspline_task_damping: 65
+    bspline_task_weight: 4000.0
+    bspline_duration: 2.0
+    bspline_waypoint_height: 0.15
+    bspline_task_stiffness: 1500.0 
+    bspline_task_damping: 80.0
     bspline_dimweight_tx: 1
     bspline_dimweight_ty: 1
     bspline_dimweight_tz: 1
     bspline_dimweight_rx: 0
     bspline_dimweight_ry: 0
     bspline_dimweight_rz: 0
-    vector_orientation_task_weight: 50 
-    vector_orientation_task_stiffness: 100
-    vector_orientation_task_damping: 20
+    vector_orientation_task_weight: 400.0 
+    vector_orientation_task_stiffness: 200.0
+    vector_orientation_task_damping: 30.0
     curve_constraints:
       final_velocity:
       - 0
       - 0
-      - -0.5
+      - -0.40
       init_velocity:
       - 0
       - 0
       - 0
     nail_target_position:
-      - 0.2
-      - 0.4
-      - 0.5   
+      - 0.52
+      - 0.25
+      - 0.30   
   mass_maximization:
     enable: false
     weight: 0.01
@@ -152,6 +151,8 @@ states:
     transform_task_weight: 100.0
     posture_task_stiffness: 10.0
     posture_task_weight: 10.0
+    compliant_dwell_t: 0.15
+    enable_gravity_comp_bounce: true
     timeout: 2.0
   Hammer::HammeringFSM:
     base: Meta

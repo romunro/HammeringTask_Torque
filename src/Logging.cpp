@@ -34,6 +34,17 @@ void HammeringTask_Torque::add_logs()
     }
     return Eigen::Vector3d::Zero();
   });
+  logger().addLogEntry("Robot force sensor norm [N]", this, [this]() -> double {
+    if(robot().hasForceSensor("EEForceSensor"))
+    {
+      return robot().forceSensor("EEForceSensor").force().norm();
+    }
+    if(robot().hasForceSensor("LeftHandForceSensor"))
+    {
+      return robot().forceSensor("LeftHandForceSensor").force().norm();
+    }
+    return 0.0;
+  });
   logger().addLogEntry("Hammer tip observer error position", this, [this]() { return hammer_tip_position_observer_error; });
   logger().addLogEntry("Projected momentum of hammer tip [kgm/s]", this, [this]() { return projected_momentum_of_hammer_tip; });
   logger().addLogEntry("bspline_active", this, [this]() { return 100 * bspline_active_; });

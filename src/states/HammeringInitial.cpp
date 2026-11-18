@@ -34,6 +34,11 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
     {
       posture->posture(ctl.stance_posture_);
     }
+    else
+    {
+      posture->target(ctl.robot().module().stance());
+      ctl.stance_posture_ = posture->posture();
+    }
     // Capture the starting stiffness and weight so we can ramp them smoothly
     start_stiffness_ = posture->stiffness();
     start_weight_ = posture->weight();
@@ -51,21 +56,31 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
   {
-    double ramp_duration = ctl.params_.posture.return_ramp_duration;
-    if(ramp_duration > 0.0 && total_time_elapsed_ <= ramp_duration)
+    if(ctl.ee_jog_enabled_)
     {
-      double ratio = total_time_elapsed_ / ramp_duration;
-      double current_stiffness = start_stiffness_ + ratio * (ctl.params_.posture.base_stiffness - start_stiffness_);
-      double current_weight = start_weight_ + ratio * (ctl.params_.posture.base_weight - start_weight_);
-      posture->stiffness(current_stiffness);
-      posture->weight(current_weight);
-      posture->damping(2.0 * std::sqrt(current_stiffness));
+      // When jogging is active, do NOT fight the jog task with high posture stiffness/weight!
+      posture->stiffness(1.0);
+      posture->weight(1.0);
+      posture->damping(2.0);
     }
     else
     {
-      posture->stiffness(ctl.params_.posture.base_stiffness);
-      posture->weight(ctl.params_.posture.base_weight);
-      posture->damping(ctl.params_.posture.base_damping);
+      double ramp_duration = ctl.params_.posture.return_ramp_duration;
+      if(ramp_duration > 0.0 && total_time_elapsed_ <= ramp_duration)
+      {
+        double ratio = total_time_elapsed_ / ramp_duration;
+        double current_stiffness = start_stiffness_ + ratio * (ctl.params_.posture.base_stiffness - start_stiffness_);
+        double current_weight = start_weight_ + ratio * (ctl.params_.posture.base_weight - start_weight_);
+        posture->stiffness(current_stiffness);
+        posture->weight(current_weight);
+        posture->damping(2.0 * std::sqrt(current_stiffness));
+      }
+      else
+      {
+        posture->stiffness(ctl.params_.posture.base_stiffness);
+        posture->weight(ctl.params_.posture.base_weight);
+        posture->damping(ctl.params_.posture.base_damping);
+      }
     }
   }
 

@@ -6,6 +6,8 @@
 #include <fmt/format.h>
 #include <cmath>
 #include <algorithm>
+#include <filesystem>
+#include <ctime>
 
 HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double dt, const mc_rtc::Configuration & config)
 : mc_control::fsm::Controller(rm, dt, config, Backend::TVM)
@@ -14,6 +16,16 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   load_parameters();
 
   datastore().make<std::string>("ControlMode", params_.control_mode);
+  if(!datastore().has("TorqueMode"))
+  {
+    datastore().make<std::string>("TorqueMode", "Custom");
+  }
+  if(!datastore().has("getPostureTask"))
+  {
+    datastore().make_call(
+        "getPostureTask",
+        [this]() -> mc_tasks::PostureTaskPtr { return getPostureTask(robot().name()); });
+  }
   datastore().make<std::string>("Coriolis", "Yes"); 
 
   datastore().make_call(
@@ -241,6 +253,11 @@ bool HammeringTask_Torque::run()
   }
   tau_imp_derivate = tau_imp_derivate_qp;
 
+  if(ee_jog_enabled_ && ee_jog_task_)
+  {
+    ee_jog_task_->target(ee_jog_target_pose_);
+  }
+
   qd_previous = qdm_filtered;
   total_time_elapsed += solver().dt();
   plot_timer_ += solver().dt();
@@ -276,16 +293,6 @@ bool HammeringTask_Torque::run()
     auto jIndex = robot().jointIndexByName(jname);
     if(robot().mbc().jointTorque.size() <= jIndex || robot().mbc().jointTorque[jIndex].empty()) continue;
 
-    // Check if joint filtering is active
-    if(!params_.friction.joints.empty())
-    {
-      if(std::find(params_.friction.joints.begin(), params_.friction.joints.end(), jname) == params_.friction.joints.end())
-      {
-        if(i < joint_friction_torques_.size()) joint_friction_torques_[i] = 0.0;
-        continue;
-      }
-    }
-
     double vel = 0.0;
     if(params_.friction.use_ref_vel)
     {
@@ -302,9 +309,13 @@ bool HammeringTask_Torque::run()
       }
     }
 
-    double v_th = params_.friction.v_th > 1e-6 ? params_.friction.v_th : 1e-6;
-    double tau_coulomb = params_.friction.tau_c * std::tanh(vel / v_th);
-    double tau_viscous = params_.friction.f_v * vel;
+    double tau_c = (i < params_.friction.coulomb.size()) ? params_.friction.coulomb[i] : 2.8;
+    double f_v = (i < params_.friction.viscous.size()) ? params_.friction.viscous[i] : 2.416;
+    double v_th = (i < params_.friction.velocity_threshold.size()) ? params_.friction.velocity_threshold[i] : 0.0349;
+    v_th = std::max(1e-4, v_th);
+
+    double tau_coulomb = tau_c * std::tanh(vel / v_th);
+    double tau_viscous = f_v * vel;
     double Tf = tau_coulomb + tau_viscous;
 
     if(i < joint_friction_torques_.size())
@@ -312,7 +323,8 @@ bool HammeringTask_Torque::run()
       joint_friction_torques_[i] = Tf;
     }
 
-    if(enable_friction_compensation_)
+    // During bounce phase, friction compensation is forced OFF so it doesn't pollute the impulse response
+    if(enable_friction_compensation_ && !in_bounce_phase_)
     {
       double tau_cmd = robot().mbc().jointTorque[jIndex][0] + Tf;
       // Clamp to robot joint torque limits so feedforward friction cannot push beyond bounds
@@ -322,6 +334,12 @@ bool HammeringTask_Torque::run()
         tau_cmd = std::clamp(tau_cmd, robot().tvmRobot().limits().tl(dof), robot().tvmRobot().limits().tu(dof));
       }
       robot().mbc().jointTorque[jIndex][0] = tau_cmd;
+    }
+
+    // Toggle gravity compensation during bounce: if disabled, zero out motor torques completely
+    if(in_bounce_phase_ && !enable_gravity_comp_bounce_)
+    {
+      robot().mbc().jointTorque[jIndex][0] = 0.0;
     }
   }
 
@@ -368,6 +386,12 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
     impulseConstraint.reset();
   }
 
+  if(ee_jog_enabled_)
+  {
+    enable_ee_jog(false);
+  }
+  ee_jog_target_pose_ = robot().frame(params_.hammer_head_frame).position();
+
   comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   mc_control::fsm::Controller::reset(reset_data);
   apply_parameters();
@@ -375,6 +399,7 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   auto postureTask = getPostureTask(robot().name());
   if(postureTask)
   {
+    postureTask->target(robot().module().stance());
     stance_posture_ = postureTask->posture();
   }
 
@@ -382,6 +407,53 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   sim_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
 
   mc_rtc::log::info("[HammeringTask_Torque] Controller reset complete.");
+}
+
+void HammeringTask_Torque::enable_ee_jog(bool enable)
+{
+  if(enable == ee_jog_enabled_) return;
+
+  if(enable)
+  {
+    ee_jog_target_pose_ = robot().frame(params_.hammer_head_frame).position();
+    ee_jog_task_ = std::make_shared<mc_tasks::TransformTask>(
+        robot().frame(params_.hammer_head_frame), ee_jog_stiffness_, ee_jog_weight_);
+    ee_jog_task_->damping(ee_jog_damping_);
+    ee_jog_task_->target(ee_jog_target_pose_);
+    solver().addTask(ee_jog_task_);
+
+    auto posture = getPostureTask(robot().name());
+    if(posture)
+    {
+      posture->posture(robot().mbc().q);
+      posture->stiffness(1.0);
+      posture->weight(1.0);
+      posture->damping(2.0);
+    }
+    ee_jog_enabled_ = true;
+    mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Jogging ENABLED at pos=[{:.4f}, {:.4f}, {:.4f}]",
+                      ee_jog_target_pose_.translation().x(),
+                      ee_jog_target_pose_.translation().y(),
+                      ee_jog_target_pose_.translation().z());
+  }
+  else
+  {
+    if(ee_jog_task_)
+    {
+      solver().removeTask(ee_jog_task_);
+      ee_jog_task_.reset();
+    }
+    auto posture = getPostureTask(robot().name());
+    if(posture)
+    {
+      posture->posture(robot().mbc().q);
+      posture->weight(params_.posture.base_weight);
+      posture->stiffness(params_.posture.base_stiffness);
+      posture->damping(params_.posture.base_damping);
+    }
+    ee_jog_enabled_ = false;
+    mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Jogging DISABLED. Posture held at current pose.");
+  }
 }
 
 int HammeringTask_Torque::get_dof(const std::string & jname) const
@@ -449,7 +521,39 @@ double HammeringTask_Torque::compute_effective_mass_d_with_mbc(
 
 void HammeringTask_Torque::export_impact_prediction_data(const std::string & custom_path)
 {
-  std::string file_path = custom_path.empty() ? "/tmp/impact_prediction_data.json" : custom_path;
+  std::string file_path = custom_path;
+  if(file_path.empty())
+  {
+    std::string log_bin_path = logger().path();
+    if(!log_bin_path.empty())
+    {
+      std::filesystem::path bin_p(log_bin_path);
+      file_path = (bin_p.parent_path() / fmt::format("{}_hit_{}.json", bin_p.stem().string(), number_of_hits)).string();
+    }
+    else
+    {
+      std::string ctl_name = name_.empty() ? "HammeringTask_Torque" : name_;
+      std::string latest_symlink = fmt::format("/tmp/mc-control-{}-latest.bin", ctl_name);
+      std::error_code ec;
+      if(std::filesystem::is_symlink(latest_symlink))
+      {
+        std::filesystem::path target = std::filesystem::read_symlink(latest_symlink, ec);
+        if(!ec)
+        {
+          file_path = fmt::format("/tmp/{}_hit_{}.json", target.stem().string(), number_of_hits);
+        }
+      }
+      if(file_path.empty())
+      {
+        auto t = std::time(nullptr);
+        auto tm = std::localtime(&t);
+        char time_buf[64];
+        std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%d-%H-%M-%S", tm);
+        file_path = fmt::format("/tmp/mc-control-{}-{}_hit_{}.json", ctl_name, time_buf, number_of_hits);
+      }
+    }
+  }
+
   mc_rtc::log::info("[HammeringTask_Torque] Exporting impact data for offline Task 1 model to: {}", file_path);
 
   const auto & rob = robot();
@@ -586,4 +690,17 @@ void HammeringTask_Torque::export_impact_prediction_data(const std::string & cus
 
   data.save(file_path);
   mc_rtc::log::success("[HammeringTask_Torque] Successfully saved impact prediction inputs to {}", file_path);
+
+  // Maintain /tmp/impact_prediction_data.json convenience symlink/copy for scripts
+  std::error_code ec;
+  std::string latest_json = "/tmp/impact_prediction_data.json";
+  if(std::filesystem::is_symlink(latest_json) || std::filesystem::exists(latest_json))
+  {
+    std::filesystem::remove(latest_json, ec);
+  }
+  std::filesystem::create_symlink(file_path, latest_json, ec);
+  if(ec)
+  {
+    data.save(latest_json);
+  }
 }

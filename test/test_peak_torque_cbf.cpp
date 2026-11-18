@@ -217,13 +217,13 @@ int main(int argc, char ** argv)
   assert(J_v.cols() == robot.mb().nrDof() && "Unexpected J_v column dimension (should be full generalized dim N=41)!");
 
   std::cout << "\n[Test] Checking CBF Margins for Key Swing Joints:" << std::endl;
-  std::vector<std::string> test_joints = {"LSY", "LSP", "LSR", "LEP", "LWRR"};
+  std::vector<std::string> test_joints = {"LSY", "LSP", "LSR", "LEP", "LWRR", "joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6", "joint_7"};
   for (const auto & jname : test_joints)
   {
     if (robot.hasJoint(jname))
     {
       int qIdx = robot.jointIndexByName(jname);
-      int actIdx = robot.mb().jointPosInDof(qIdx) - 6;
+      int actIdx = robot.mb().jointPosInDof(qIdx) - startParam;
       if (actIdx >= 0 && actIdx < tau_peak.size())
       {
         std::cout << "  Joint [" << std::setw(5) << jname << "]: "
