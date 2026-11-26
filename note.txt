@@ -1,0 +1,1 @@
+Speedup improvement: Cache rbd::Jacobian and rbd::ForwardDynamics instances instead of recreating them every tick in src/HammeringTask_Torque.cpp:151-167  and ~/Projects/src/mc_rtc/src/mc_solver/PeakTorqueConstraint.cpp:322-355, and only run updateInput() at worker_rate_hz instead of every  1 ms controller tick.
