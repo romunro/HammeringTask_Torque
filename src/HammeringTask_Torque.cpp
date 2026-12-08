@@ -185,34 +185,32 @@ bool HammeringTask_Torque::run()
     bertec_wrench_ = sva::ForceVecd::Zero();
   }
 
-  // Update comparison robot (ground-truth FloatingBase when available, else realRobot)
-  comparisonRobots_->robot().mbc().q = realRobot().mbc().q;
-  if(floatingBaseSensor_)
-  {
-    comparisonRobots_->robot().posW(sva::PTransformd(floatingBaseSensor_->orientation(), floatingBaseSensor_->position()));
-    comparisonRobots_->robot().velW(sva::MotionVecd(floatingBaseSensor_->angularVelocity(), floatingBaseSensor_->linearVelocity()));
-    comparisonRobots_->robot().accW(sva::MotionVecd(floatingBaseSensor_->angularAcceleration(), floatingBaseSensor_->linearAcceleration()));
-  }
-  else
-  {
-    comparisonRobots_->robot().posW(realRobot().posW());
-    comparisonRobots_->robot().velW(realRobot().velW());
-    comparisonRobots_->robot().accW(realRobot().accW());
-  }
-
-  comparisonRobots_->robot().forwardKinematics();
-  comparisonRobots_->robot().forwardVelocity();
-  comparisonRobots_->robot().forwardAcceleration();
   robot().forwardKinematics();
   robot().forwardVelocity();
   robot().forwardAcceleration();
 
-  hammer_tip_actual_position_vector_realrobot = comparisonRobots_->robot().frame(params_.hammer_head_frame).position().translation();
+  // Only update comparisonRobots_ when live ground-truth FloatingBase is present (simulation);
+  // in real experiments (FloatingBase == 0), read realRobot() directly to save RT budget.
+  const bool has_live_ground_truth =
+      comparisonRobots_ && floatingBaseSensor_ && (floatingBaseSensor_->position().norm() > 1e-6);
+  if(has_live_ground_truth)
+  {
+    auto & cmp = comparisonRobots_->robot();
+    cmp.mbc().q = realRobot().mbc().q;
+    cmp.posW(sva::PTransformd(floatingBaseSensor_->orientation(), floatingBaseSensor_->position()));
+    cmp.forwardKinematics();
+    hammer_tip_actual_position_vector_realrobot = cmp.frame(params_.hammer_head_frame).position().translation();
+    floating_base_position_observer_error = cmp.posW().translation() - robot().posW().translation();
+  }
+  else
+  {
+    hammer_tip_actual_position_vector_realrobot = realRobot().frame(params_.hammer_head_frame).position().translation();
+    floating_base_position_observer_error = realRobot().posW().translation() - robot().posW().translation();
+  }
+
   hammer_tip_actual_position_vector = robot().frame(params_.hammer_head_frame).position().translation();
   hammer_tip_actual_velocity_vector = robot().frame(params_.hammer_head_frame).velocity().linear();
-
   hammer_tip_position_observer_error = hammer_tip_actual_position_vector - hammer_tip_actual_position_vector_realrobot;
-  floating_base_position_observer_error = comparisonRobots_->robot().posW().translation() - robot().posW().translation();
 
   // Safety telemetry: left-arm tracking error and motor current
   double max_err = 0.0;
@@ -566,7 +564,6 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   }
   peak_torque_cbf_active = false;
 
-  comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   mc_control::fsm::Controller::reset(reset_data);
 
   saved_initial_posture_ = robot().mbc().q;
