@@ -12,6 +12,9 @@ set(controller_HDR
 
 add_library(${PROJECT_NAME} SHARED ${controller_SRC} ${controller_HDR})
 set_target_properties(${PROJECT_NAME} PROPERTIES COMPILE_FLAGS "-DHammeringTask_Torque_EXPORTS")
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  MC_HAMMERING_CONFIG_DIR="${MC_CONTROLLER_RUNTIME_INSTALL_PREFIX}/HammeringTask_Torque"
+)
 
 target_include_directories(${PROJECT_NAME} PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}

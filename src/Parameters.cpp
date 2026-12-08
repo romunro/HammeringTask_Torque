@@ -3,6 +3,7 @@
 #include <mc_tasks/lipm_stabilizer/StabilizerTask.h>
 #include <mc_tasks/OrientationTask.h>
 #include <mc_tasks/CoMTask.h>
+#include <filesystem>
 
 void ControllerParams::load(const mc_rtc::Configuration & config)
 {
@@ -68,7 +69,19 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     auto m = gp("impact_detection");
     if(m.has("nail_impact_force_threshold")) m("nail_impact_force_threshold", impact.nail_force_threshold);
     if(m.has("sensor_impact_force_threshold")) m("sensor_impact_force_threshold", impact.sensor_force_threshold);
+    if(m.has("bertec_impact_force_threshold")) m("bertec_impact_force_threshold", impact.bertec_force_threshold);
+    if(m.has("update_z_from_bertec")) m("update_z_from_bertec", impact.update_z_from_bertec);
+    if(m.has("bertec_z_offset")) m("bertec_z_offset", impact.bertec_z_offset);
+    if(m.has("min_target_z")) m("min_target_z", impact.min_target_z);
     if(m.has("max_number_of_hits")) m("max_number_of_hits", impact.max_hits);
+  }
+
+  if(gp.has("safety"))
+  {
+    auto s = gp("safety");
+    if(s.has("enable_tracking_error_guard")) s("enable_tracking_error_guard", safety.enable_tracking_error_guard);
+    if(s.has("max_arm_tracking_error")) s("max_arm_tracking_error", safety.max_arm_tracking_error);
+    if(s.has("max_arm_motor_current")) s("max_arm_motor_current", safety.max_arm_motor_current);
   }
 
   if(gp.has("hitting_constraint_paramater"))
@@ -88,9 +101,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(hc.has("filter_cutoff_frequency")) hc("filter_cutoff_frequency", impulse.filter_cutoff_frequency);
   }
 
-  if(gp.has("peak_torque_cbf"))
-  {
-    auto pt = gp("peak_torque_cbf");
+  auto load_peak_torque = [this](const mc_rtc::Configuration & pt) {
     if(pt.has("enable")) pt("enable", peak_torque.enable);
     if(pt.has("gamma")) pt("gamma", peak_torque.gamma);
     if(pt.has("torque_limit_multiplier")) pt("torque_limit_multiplier", peak_torque.torque_limit_multiplier);
@@ -130,6 +141,52 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(pt.has("impact_limits"))
     {
       pt("impact_limits", peak_torque.impact_limits);
+    }
+  };
+
+  if(gp.has("peak_torque_cbf"))
+  {
+    load_peak_torque(gp("peak_torque_cbf"));
+  }
+  if(config.has("peak_torque_cbf"))
+  {
+    load_peak_torque(config("peak_torque_cbf"));
+  }
+  for(const auto & rk : {std::string("hrp5_p"), std::string("HRP5P_hammer"), main_robot_name})
+  {
+    if(config.has(rk) && config(rk).has("peak_torque_cbf"))
+    {
+      load_peak_torque(config(rk)("peak_torque_cbf"));
+    }
+  }
+
+  // Fallback to installed robot-module controller config if per-joint parameters are not yet populated
+  if(peak_torque.joint_friction.empty() || peak_torque.impact_limits.empty())
+  {
+    std::vector<std::string> search_paths;
+#ifdef MC_HAMMERING_CONFIG_DIR
+    search_paths.push_back(std::string(MC_HAMMERING_CONFIG_DIR) + "/" + main_robot_name + ".yaml");
+#endif
+    for(const auto & sp : search_paths)
+    {
+      if(std::filesystem::exists(sp))
+      {
+        try
+        {
+          mc_rtc::Configuration rob_cfg(sp);
+          if(rob_cfg.has("peak_torque_cbf"))
+          {
+            load_peak_torque(rob_cfg("peak_torque_cbf"));
+            mc_rtc::log::info("[Parameters] Loaded robot-specific peak_torque_cbf from {} ({} joint_friction, {} impact_limits).",
+                              sp, peak_torque.joint_friction.size(), peak_torque.impact_limits.size());
+            break;
+          }
+        }
+        catch(const std::exception & e)
+        {
+          mc_rtc::log::warning("[Parameters] Failed loading {}: {}", sp, e.what());
+        }
+      }
     }
   }
 
@@ -176,6 +233,9 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(stab("dcm").has("p")) stab("dcm")("p", stabilizer.dcm_p);
       if(stab("dcm").has("i")) stab("dcm")("i", stabilizer.dcm_i);
       if(stab("dcm").has("d")) stab("dcm")("d", stabilizer.dcm_d);
+      if(stab("dcm").has("comd_error_gain")) stab("dcm")("comd_error_gain", stabilizer.comd_error_gain);
+      if(stab("dcm").has("integrator_time_constant")) stab("dcm")("integrator_time_constant", stabilizer.dcm_integrator_time_constant);
+      if(stab("dcm").has("derivator_time_constant")) stab("dcm")("derivator_time_constant", stabilizer.dcm_derivator_time_constant);
     }
     if(stab.has("com"))
     {
@@ -221,6 +281,13 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(stab("contact").has("admittance")) stab("contact")("admittance", stabilizer.contact_admittance);
       if(stab("contact").has("df_admittance")) stab("contact")("df_admittance", stabilizer.df_admittance);
       if(stab("contact").has("df_damping")) stab("contact")("df_damping", stabilizer.df_damping);
+    }
+    if(stab.has("zmpcc"))
+    {
+      auto zmpcc = stab("zmpcc");
+      if(zmpcc.has("com_admittance")) zmpcc("com_admittance", stabilizer.zmpcc_com_admittance);
+      if(zmpcc.has("max_com_offset")) zmpcc("max_com_offset", stabilizer.zmpcc_max_com_offset);
+      if(zmpcc.has("integrator_leak_rate")) zmpcc("integrator_leak_rate", stabilizer.zmpcc_integrator_leak_rate);
     }
   }
 
@@ -292,11 +359,15 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       }
     }
     if(rConf.has("transform_task_stiffness")) rConf("transform_task_stiffness", retract.transform_task_stiffness);
+    if(rConf.has("transform_task_damping")) rConf("transform_task_damping", retract.transform_task_damping);
+    if(rConf.has("initial_damping")) rConf("initial_damping", retract.initial_damping);
     if(rConf.has("transform_task_weight")) rConf("transform_task_weight", retract.transform_task_weight);
+    if(rConf.has("orientation_dim_weight")) rConf("orientation_dim_weight", retract.orientation_dim_weight);
     if(rConf.has("posture_task_stiffness")) rConf("posture_task_stiffness", retract.posture_task_stiffness);
     if(rConf.has("posture_task_weight")) rConf("posture_task_weight", retract.posture_task_weight);
     if(rConf.has("timeout")) rConf("timeout", retract.timeout);
     if(rConf.has("compliant_ramp_duration")) rConf("compliant_ramp_duration", retract.compliant_ramp_duration);
+    if(rConf.has("settle_duration")) rConf("settle_duration", retract.settle_duration);
   }
 }
 
@@ -357,6 +428,12 @@ void HammeringTask_Torque::apply_parameters()
     c.dfDamping = params_.stabilizer.df_damping;
     c.torsoPitch = params_.stabilizer.torso_pitch;
     c.comDimWeight = params_.stabilizer.com_dim_weight;
+    c.comdErrorGain = params_.stabilizer.comd_error_gain;
+    c.dcmIntegratorTimeConstant = params_.stabilizer.dcm_integrator_time_constant;
+    c.dcmDerivatorTimeConstant = params_.stabilizer.dcm_derivator_time_constant;
+    c.zmpcc.comAdmittance = params_.stabilizer.zmpcc_com_admittance;
+    c.zmpcc.maxCoMOffset = params_.stabilizer.zmpcc_max_com_offset;
+    c.zmpcc.integratorLeakRate = params_.stabilizer.zmpcc_integrator_leak_rate;
     if(params_.stabilizer.has_com_height)
     {
       c.comHeight = params_.stabilizer.com_height;
@@ -365,12 +442,11 @@ void HammeringTask_Torque::apply_parameters()
 
     if(params_.stabilizer.has_com_height)
     {
-      Eigen::Vector3d com = stabilizerTask->targetCoM();
-      com.z() = params_.stabilizer.com_height;
-      stabilizerTask->staticTarget(com);
+      nominal_com_.z() = params_.stabilizer.com_height;
+      stabilizerTask->staticTarget(nominal_com_);
       mc_rtc::log::info("[HammeringTask_Torque] Applied CoM height target: {}", params_.stabilizer.com_height);
     }
   }
 
-  enable_friction_compensation_ = params_.friction.enable;
+  enable_friction_compensation_ = (params_.control_mode == "Torque") ? params_.friction.enable : false;
 }

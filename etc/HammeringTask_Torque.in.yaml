@@ -25,8 +25,8 @@ robots:
     module: object/nail
     init_pos:
       translation:
-      - 0.6
-      - 0.5
+      - 0.4
+      - 0.4
       - 0.9
       rotation:
       - 0
@@ -38,20 +38,20 @@ collisions:
 - type: collision
   useMinimal: true
 
-ControlMode: Torque
+ControlMode: Position
 
-# Stage 1: Posture task (tuned for torque balancing)
+# Posture task (tuned for position-controlled LIPM stabilization)
 hrp5_p:
   posture:
-    stiffness: 100.0
-    damping: 20.0
-    weight: 500.0
-    return_to_posture_time: 5.0
+    stiffness: 2.0
+    damping: 10.0
+    weight: 8.0
+    return_to_posture_time: 4.0
 
 global_controller_params:
   timestep: 0.005
   friction:
-    enable: true
+    enable: false
     tau_c: 0.2
     f_v: 0.0
     v_th: 0.04
@@ -71,15 +71,23 @@ global_controller_params:
   impact_detection:
     nail_impact_force_threshold: 100
     sensor_impact_force_threshold: 200
-    max_number_of_hits: 5
+    bertec_impact_force_threshold: 50
+    update_z_from_bertec: true
+    bertec_z_offset: -0.005
+    min_target_z: 0.70
+    max_number_of_hits: 1
+  safety:
+    enable_tracking_error_guard: false
+    max_arm_tracking_error: 0.20
+    max_arm_motor_current: 30.0
   peak_torque_cbf:
     enable: true
     gamma: 25.0
-    torque_limit_multiplier: 1.00
-    update_frequency: 50.0
+    torque_limit_multiplier: 0.8
+    update_frequency: 100.0
   hitting_constraint_paramater:
-    c_res: 1   
-    delta_t: 0.005
+    c_res: 1
+    delta_t: 0.050
     lambda_high: 450
     lambda_low: 350
     impulsive_tau_limit_multiplier: 1
@@ -87,80 +95,76 @@ global_controller_params:
     - 0.1
     - 0.01
     - 0.5
-    velocity_percentage: 0.9
+    velocity_percentage: 0.7
     Activation_height: 0
     tau_high_mulitplier: 4
     K: 0.5
-    infTorque: true
+    infTorque: false
     filter_cutoff_frequency: 5.0
   hitting_tasks_paramater:
     bspline_task_weight: 500
-    bspline_duration: 2
-    bspline_waypoint_height: 0.4
-    bspline_task_stiffness: 500
-    bspline_task_damping: 150
+    bspline_duration: 1.0
+    bspline_waypoint_height: 0.12
+    bspline_task_stiffness: 25
+    bspline_task_damping: 10
     bspline_dimweight_tx: 1
     bspline_dimweight_ty: 1
     bspline_dimweight_tz: 1
     bspline_dimweight_rx: 0
     bspline_dimweight_ry: 0
     bspline_dimweight_rz: 0
-    vector_orientation_task_weight: 200 
-    vector_orientation_task_stiffness: 100
-    vector_orientation_task_damping: 20
+    vector_orientation_task_weight: 200
+    vector_orientation_task_stiffness: 15
+    vector_orientation_task_damping: 7.75
     curve_constraints:
       final_velocity:
       - 0
       - 0
-      - -0.5 
+      - -1.0
       init_velocity:
       - 0
       - 0
       - 0
     nail_target_position:
-      - 0.6
-      - 0.5
-      - 0.9   
+      - 0.4
+      - 0.4
+      - 0.9
   mass_maximization:
     weight: 0.01
-    stiffness: 20.0
-    damping: 8.94
-    optimization_weight: 5.0
+    stiffness: 10.0
+    damping: 6.32
+    optimization_weight: 0.0
   stabilizer:
     torso:
-      stiffness: 100.0
-      damping: 25.0
-      weight: 500.0
-      # pitch: -0.05
+      stiffness: 10.0
+      weight: 100.0
+      pitch: 0.0
     pelvis:
-      stiffness: 100.0
-      damping: 100.0
-      weight: 2000.0
+      stiffness: 10.0
+      weight: 100.0
     dcm:
       p:
-      - 3.0
-      - 3.0
+      - 4.0
+      - 4.0
       i:
-      - 1.5
-      - 1.5
+      - 10.0
+      - 10.0
       d:
-      - 1.2
-      - 1.2
+      - 0.2
+      - 0.2
+      comd_error_gain: 1.0
+      integrator_time_constant: 15.0
+      derivator_time_constant: 5.0
     com:
       stiffness:
       - 1000.0
       - 1000.0
-      - 500.0
-      damping:
-      - 70.0
-      - 70.0
-      - 50.0
+      - 100.0
       weight: 1000.0
       dimWeight:
       - 1.0
       - 1.0
-      - 0.5
-      height: 0.985
+      - 1.0
     contact:
       weight: 100000.0
       stiffness:
@@ -171,15 +175,15 @@ global_controller_params:
       - 1.0
       - 1.0
       damping:
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
-      - 400.0
+      - 150.0
+      - 150.0
+      - 150.0
+      - 150.0
+      - 150.0
+      - 150.0
       admittance:
-      - 0.003
-      - 0.003
+      - 0.0035
+      - 0.0035
       df_admittance:
       - 0.0
       - 0.0
@@ -187,20 +191,29 @@ global_controller_params:
       df_damping:
       - 0.0
       - 0.0
-      - 1.0
+      - 0.0
+    zmpcc:
+      com_admittance:
+      - 0.0
+      - 0.0
+      max_com_offset: 0.05
+      integrator_leak_rate: 0.1
 
 states:
   Hammer::Swing:
     base: HammeringSwing
   Hammer::Retract:
     base: HammeringRetract
-    post_impact_get_away_distance: [-0.10, 0, 0.15]
-    transform_task_stiffness: 60.0
-    transform_task_damping: 15.5
-    transform_task_weight: 100.0
+    post_impact_get_away_distance: [0.0, 0.0, 0.20]
+    transform_task_stiffness: 40.0
+    transform_task_damping: 0.0
+    initial_damping: 45.0
+    transform_task_weight: 150.0
+    orientation_dim_weight: 0.25
     compliant_ramp_duration: 1.5
+    settle_duration: 0.5
     posture_task_stiffness: 1.0
-    posture_task_weight: 10.0
+    posture_task_weight: 5.0
     timeout: 3.5
   Hammer::HammeringFSM:
     base: Meta
@@ -212,6 +225,10 @@ states:
     - - Hammer::Swing
       - STOP
       - Hammer::Retract
+      - Auto
+    - - Hammer::Retract
+      - NEXT_HIT
+      - Hammer::Swing
       - Auto
     - - Hammer::Retract
       - STOP

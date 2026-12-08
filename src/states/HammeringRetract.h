@@ -14,4 +14,7 @@ struct HammeringRetract : mc_control::fsm::State
 private:
   std::shared_ptr<mc_tasks::TransformTask> transform_task_;
   double total_time_elapsed_ = 0.0;
+  double settle_timer_ = 0.0;
+  double unload_vel_filtered_ = 0.0;
+  bool reached_retract_ = false;
 };

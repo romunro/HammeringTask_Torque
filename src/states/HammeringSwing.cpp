@@ -3,6 +3,7 @@
 #include <mc_rtc/logging.h>
 #include <mc_rbdyn/PlanarSurface.h>
 #include <cmath>
+#include <algorithm>
 
 void HammeringSwing::configure(const mc_rtc::Configuration &)
 {
@@ -12,13 +13,29 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   stop_ = false;
+  downswing_detected_ = false;
   total_time_elapsed_ = 0.0;
   ctl.impulsive_constraint_flag = false;
   ctl.impact_detected = false;
+  ctl.bertec_triggered_last_hit_ = false;
+  ctl.swing_exit_reason_ = "running";
   ctl.params_.impulse.activation_height = 0.0;
 
-  // Add stop button
-  ctl.gui()->addElement({}, mc_rtc::gui::Button(ctl.params_.stop_hammering_button_name, [this]() { stop_ = true; }));
+  peak_lh_force_vec_.setZero();
+  peak_lh_force_norm_ = 0.0;
+  peak_bertec_force_vec_.setZero();
+  peak_bertec_force_norm_ = 0.0;
+
+  if(ctl.ee_jog_enabled_)
+  {
+    ctl.enable_ee_jog(false);
+  }
+
+  // Add stop button (stops both this swing and any remaining hits in the multi-hit sequence)
+  ctl.gui()->addElement({}, mc_rtc::gui::Button(ctl.params_.stop_hammering_button_name, [this, &ctl]() {
+    stop_ = true;
+    ctl.sequence_stop_requested_ = true;
+  }));
 
   // 1. BSpline curve constraints
   curve_constraints_.init_vel = ctl.params_.trajectory.init_velocity;
@@ -33,13 +50,17 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   };
   std::vector<std::pair<double, Eigen::Matrix3d>> oriWp = {};
 
-  sva::PTransformd target = sva::PTransformd(sva::RotX(M_PI))
-      * sva::PTransformd(sva::RotY(M_PI / 2.0))
-      * sva::PTransformd(ctl.robots().robot(ctl.params_.nail_robot_name).frame(ctl.params_.nail_frame).position().rotation())
-      * sva::PTransformd(end_point_);
+  sva::PTransformd target(ctl.strike_orientation(), end_point_);
 
-  mc_rtc::log::info("[HammeringSwing] Creating BSpline task: duration = {}s, weight = {}, stiffness = {}",
-                    ctl.params_.trajectory.duration, ctl.params_.trajectory.weight, ctl.params_.trajectory.stiffness);
+  mc_rtc::log::info(
+      "[HammeringSwing] Hit {}/{}: BSpline start=[{:.4f}, {:.4f}, {:.4f}] -> target=[{:.4f}, {:.4f}, {:.4f}], "
+      "duration={:.2f}s, v_end=[{:.2f}, {:.2f}, {:.2f}], K={}, D={}, W={}",
+      ctl.number_of_hits + 1, ctl.params_.impact.max_hits,
+      current_pos.x(), current_pos.y(), current_pos.z(),
+      end_point_.x(), end_point_.y(), end_point_.z(),
+      ctl.params_.trajectory.duration,
+      ctl.params_.trajectory.final_velocity.x(), ctl.params_.trajectory.final_velocity.y(), ctl.params_.trajectory.final_velocity.z(),
+      ctl.params_.trajectory.stiffness, ctl.params_.trajectory.damping, ctl.params_.trajectory.weight);
 
   bspline_task_ = std::make_shared<mc_tasks::BSplineTrajectoryTask>(
       ctl.robot().frame(ctl.params_.hammer_head_frame),
@@ -56,8 +77,8 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   ctl.solver().addTask(bspline_task_);
   ctl.bspline_active_ = true;
 
-  // 2. Posture regularization: keep full posture stiffness/weight on legs & torso for balance,
-  // and only relax the left arm joints in the nullspace using dimWeight
+  // 2. Posture regularization: keep full posture weights on legs & torso for LIPM balance,
+  // and relax ONLY left-arm joints in the nullspace using dimWeight
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
   {
@@ -67,7 +88,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     dimW.setOnes();
     const auto & robot = ctl.robot();
     auto dofOffset = robot.mb().joint(0).dof();
-    
+
     double arm_dim_weight = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
 
     std::vector<tasks::qp::JointGains> jgs;
@@ -77,7 +98,8 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       {
         auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
         const auto & joint = robot.mb().joint(jIndex);
-        if(joint.dof() != 6) {
+        if(joint.dof() != 6)
+        {
           auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
           dimW.segment(dofIndex, joint.dof()).setConstant(arm_dim_weight);
         }
@@ -98,7 +120,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   vector_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(vector_orientation_task_);
 
-  // 4. Impulse / Peak torque constraint instantiation
+  // 4. Impulse / Peak torque CBF constraint instantiation
   if(ctl.params_.peak_torque.enable)
   {
     mc_solver::PeakTorqueConfig pt_config;
@@ -108,7 +130,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     pt_config.c_res = ctl.params_.impulse.c_res;
     pt_config.delta_t = ctl.params_.impulse.delta_t;
 
-    // Drive-train elastoplastic friction parameters (from controller parameters)
+    // Fallback drive-train elastoplastic friction parameters
     pt_config.K = ctl.params_.peak_torque.K;
     pt_config.B = ctl.params_.peak_torque.B;
     pt_config.F_S = ctl.params_.peak_torque.F_S;
@@ -116,7 +138,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     pt_config.v_S = ctl.params_.peak_torque.v_S;
     pt_config.D = ctl.params_.peak_torque.D;
 
-    // Per-joint elastoplastic friction parameters (from robot module configuration)
+    // Per-joint HRP-5P elastoplastic friction parameters
     for(const auto & [jname, jf] : ctl.params_.peak_torque.joint_friction)
     {
       mc_solver::JointFrictionConfig jfc;
@@ -128,17 +150,16 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       jfc.D = jf.D;
       pt_config.joint_friction[jname] = jfc;
     }
-    if(!pt_config.joint_friction.empty())
-    {
-      mc_rtc::log::info("[HammeringSwing] Loaded {} per-joint friction parameters from robot module configuration.",
-                        pt_config.joint_friction.size());
-    }
 
-    // Harvest reflected rotor inertias J_m from robot description joints: J_refl = Ir * kr^2
+    // Harvest reflected rotor inertias J_m = Ir * kr^2 and verify 100% per-joint friction coverage
     const auto & mb = ctl.robot().mb();
     int startParam = ctl.robot().tvmRobot().qFloatingBase() ? ctl.robot().tvmRobot().qFloatingBase()->space().tSize() : 0;
     int actDofs = mb.nrDof() - startParam;
     pt_config.rotor_inertias = Eigen::VectorXd::Constant(actDofs, 0.05);
+
+    int matched_friction_joints = 0;
+    int total_actuated_joints = 0;
+    std::vector<std::string> missing_friction_joints;
 
     for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
     {
@@ -147,6 +168,16 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       const auto & j = mb.joint(static_cast<int>(jIdx));
       if(actDof >= 0 && j.dof() > 0)
       {
+        total_actuated_joints++;
+        if(pt_config.joint_friction.count(j.name()))
+        {
+          matched_friction_joints++;
+        }
+        else
+        {
+          missing_friction_joints.push_back(j.name());
+        }
+
         double Ir = j.rotorInertia();
         double kr = j.gearRatio();
         double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
@@ -160,7 +191,27 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       }
     }
 
-    // Populate physical drivetrain impact torque limits (from robot module configuration)
+    if(missing_friction_joints.empty() && total_actuated_joints > 0)
+    {
+      auto fmt_jf = [&](const std::string & jn) -> std::string {
+        if(!pt_config.joint_friction.count(jn)) return jn + "=N/A";
+        const auto & p = pt_config.joint_friction.at(jn);
+        return fmt::format("{}(K={:.0f},F_S={:.1f},D={:.1f})", jn, p.K, p.F_S, p.D);
+      };
+      mc_rtc::log::success(
+          "[HammeringSwing] Verified HRP-5P per-joint CBF friction model: {}/{} actuated joints matched "
+          "[{}, {}, {}, {}].",
+          matched_friction_joints, total_actuated_joints,
+          fmt_jf("LSP"), fmt_jf("LEP"), fmt_jf("LWRP"), fmt_jf("LHDY"));
+    }
+    else
+    {
+      mc_rtc::log::error(
+          "[HammeringSwing] Per-joint CBF friction coverage INCOMPLETE: {}/{} joints matched ({} fell back to defaults).",
+          matched_friction_joints, total_actuated_joints, missing_friction_joints.size());
+    }
+
+    // Populate physical drivetrain impact torque limits
     const auto & impact_limits = ctl.params_.peak_torque.impact_limits;
     if(!impact_limits.empty())
     {
@@ -182,12 +233,13 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
           }
         }
       }
-      mc_rtc::log::info("[HammeringSwing] Loaded {} impact torque limits from robot module configuration (LHDY: {} Nm, LWRP: {} Nm, LWRY: {} Nm, LEP: {} Nm).",
-                        impact_limits.size(),
-                        impact_limits.count("LHDY") ? impact_limits.at("LHDY") : 0.0,
-                        impact_limits.count("LWRP") ? impact_limits.at("LWRP") : 0.0,
-                        impact_limits.count("LWRY") ? impact_limits.at("LWRY") : 0.0,
-                        impact_limits.count("LEP") ? impact_limits.at("LEP") : 0.0);
+      mc_rtc::log::info(
+          "[HammeringSwing] Loaded {} impact torque limits (LHDY: {} Nm, LWRP: {} Nm, LWRR: {} Nm, LEP: {} Nm).",
+          impact_limits.size(),
+          impact_limits.count("LHDY") ? impact_limits.at("LHDY") : 0.0,
+          impact_limits.count("LWRP") ? impact_limits.at("LWRP") : 0.0,
+          impact_limits.count("LWRR") ? impact_limits.at("LWRR") : 0.0,
+          impact_limits.count("LEP") ? impact_limits.at("LEP") : 0.0);
     }
 
     ctl.peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(
@@ -195,10 +247,12 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
         ctl.params_.hammer_head_frame,
         ctl.nail_normal_vector_world_frame,
         pt_config);
-    mc_rtc::log::info("[HammeringSwing] Analytical PeakTorqueConstraint created (gamma={}, limit_multiplier={}, freq={} Hz).",
-                      ctl.params_.peak_torque.gamma,
-                      ctl.params_.peak_torque.torque_limit_multiplier,
-                      ctl.params_.peak_torque.update_frequency);
+    mc_rtc::log::info(
+        "[HammeringSwing] Analytical PeakTorqueConstraint created (gamma={}, limit_mult={}, delta_t={:.3f}s, freq={} Hz).",
+        ctl.params_.peak_torque.gamma,
+        ctl.params_.peak_torque.torque_limit_multiplier,
+        ctl.params_.impulse.delta_t,
+        ctl.params_.peak_torque.update_frequency);
   }
   else if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
   {
@@ -241,12 +295,15 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     ctl.bspline_eval_norm = bspline_task_->evalTracking().norm();
   }
 
-  ctl.projected_momentum_of_hammer_tip = ctl.effective_mass * ctl.hammer_tip_actual_velocity_vector.dot(ctl.nail_normal_vector_world_frame);
+  ctl.projected_momentum_of_hammer_tip =
+      ctl.effective_mass * ctl.hammer_tip_actual_velocity_vector.dot(ctl.nail_normal_vector_world_frame);
   ctl.bspline_tracking_error = ctl.hammer_tip_actual_position_vector - ctl.hammer_tip_reference_position_vector;
 
-  // Activate constraint on the downswing when reference velocity points along the nail normal
-  if(ctl.hammer_tip_reference_velocity_vector.dot(ctl.nail_normal_vector_world_frame) <= 0.0)
+  // Detect downswing when reference velocity points downward along nail normal (after initial acceleration ticks)
+  if(total_time_elapsed_ > 0.1 * ctl.params_.trajectory.duration
+     && ctl.hammer_tip_reference_velocity_vector.dot(ctl.nail_normal_vector_world_frame) <= 0.0)
   {
+    downswing_detected_ = true;
     if(ctl.params_.peak_torque.enable && !ctl.peak_torque_cbf_active)
     {
       ctl.peak_torque_cbf_active = true;
@@ -278,85 +335,179 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
                                               (current_rot.transpose() * ctl.normal_vector_to_align_in_hammerhead_frame).normalized());
 
   // ------------------------- Effective mass maximization task update ----------------------------
-  // See Jimmy paper to understand why we use posture task
-
-  _new_mbc = ctl.robot().mbc();
-  _gradient_of_m = compute_emass_gradient_backward_difference_mbc(_new_mbc, ctl, ctl.nail_normal_vector_world_frame, mass_maximization_active_joints);
-
+  // Skip expensive 10x backward-difference dynamics solves when optimization_weight is zero
+  double alpha = ctl.params_.trajectory.effective_mass_maximization_weight;
   auto posture = ctl.getPostureTask(ctl.robot().name());
-  auto q_target = posture->posture(); 
-  
-  double alpha = ctl.params_.trajectory.effective_mass_maximization_weight; 
-  
-  for(const auto & joint_name : mass_maximization_active_joints)
+  if(posture && alpha > 1e-9)
   {
-    if(ctl.robot().hasJoint(joint_name))
+    _new_mbc = ctl.robot().mbc();
+    _gradient_of_m = compute_emass_gradient_backward_difference_mbc(
+        _new_mbc, ctl, ctl.nail_normal_vector_world_frame, mass_maximization_active_joints);
+
+    auto q_target = posture->posture();
+    for(const auto & joint_name : mass_maximization_active_joints)
     {
-      int joint_idx = ctl.robot().jointIndexByName(joint_name);
-      int dof_idx = ctl.robot().mb().jointPosInDof(joint_idx); 
-      
-      if (q_target[joint_idx].size() == 1) {
+      if(ctl.robot().hasJoint(joint_name))
+      {
+        int joint_idx = ctl.robot().jointIndexByName(joint_name);
+        int dof_idx = ctl.robot().mb().jointPosInDof(joint_idx);
+        if(q_target[joint_idx].size() == 1)
+        {
           q_target[joint_idx][0] += alpha * _gradient_of_m(dof_idx) * ctl.solver().dt();
-          
           double lower = ctl.robot().ql()[joint_idx][0];
           double upper = ctl.robot().qu()[joint_idx][0];
           q_target[joint_idx][0] = std::max(lower, std::min(upper, q_target[joint_idx][0]));
+        }
       }
     }
+    posture->posture(q_target);
   }
-  
-  posture->posture(q_target);
 
-  // Dynamically update weight, stiffness, and damping from GUI
-  Eigen::VectorXd dimW = posture->dimWeight();
-  const auto & robot = ctl.robot();
-  auto dofOffset = robot.mb().joint(0).dof();
-  double arm_dim_weight = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
-
-  std::vector<tasks::qp::JointGains> jgs;
-  for(const auto & joint_name : mass_maximization_active_joints)
+  // Dynamically update left-arm nullspace posture weight/gains from GUI
+  if(posture)
   {
-    if(robot.hasJoint(joint_name))
+    Eigen::VectorXd dimW = posture->dimWeight();
+    const auto & robot = ctl.robot();
+    auto dofOffset = robot.mb().joint(0).dof();
+    double arm_dim_weight = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
+
+    std::vector<tasks::qp::JointGains> jgs;
+    for(const auto & joint_name : mass_maximization_active_joints)
     {
-      auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
-      const auto & joint = robot.mb().joint(jIndex);
-      if(joint.dof() != 6) {
-        auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
-        dimW.segment(dofIndex, joint.dof()).setConstant(arm_dim_weight);
+      if(robot.hasJoint(joint_name))
+      {
+        auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
+        const auto & joint = robot.mb().joint(jIndex);
+        if(joint.dof() != 6)
+        {
+          auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
+          dimW.segment(dofIndex, joint.dof()).setConstant(arm_dim_weight);
+        }
+        jgs.push_back(tasks::qp::JointGains(joint_name, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping));
       }
-      jgs.push_back(tasks::qp::JointGains(joint_name, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping));
+    }
+    posture->dimWeight(dimW);
+    posture->jointGains(ctl.solver(), jgs);
+  }
+
+  // ------------------------- Dual-Sensor Impact & Early Exit Detection -------------------------
+  Eigen::Vector3d lh_force_vec = Eigen::Vector3d::Zero();
+  if(ctl.realRobot().hasForceSensor("LeftHandForceSensor"))
+  {
+    lh_force_vec = ctl.realRobot().forceSensor("LeftHandForceSensor").force();
+  }
+  else if(ctl.robot().hasForceSensor("LeftHandForceSensor"))
+  {
+    lh_force_vec = ctl.robot().forceSensor("LeftHandForceSensor").force();
+  }
+  double hand_force = lh_force_vec.norm();
+
+  bool bertec_available = (ctl.bertec_connected_ || ctl.sim_bertec_from_hand_);
+  Eigen::Vector3d bertec_force_vec = bertec_available ? ctl.bertec_wrench_.force() : Eigen::Vector3d::Zero();
+  double bertec_force = bertec_force_vec.norm();
+
+  if(downswing_detected_)
+  {
+    if(hand_force > peak_lh_force_norm_)
+    {
+      peak_lh_force_norm_ = hand_force;
+      peak_lh_force_vec_ = lh_force_vec;
+    }
+    if(bertec_force > peak_bertec_force_norm_)
+    {
+      peak_bertec_force_norm_ = bertec_force;
+      peak_bertec_force_vec_ = bertec_force_vec;
     }
   }
-  posture->dimWeight(dimW);
-  posture->jointGains(ctl.solver(), jgs);
-  
-  // Impact detection (active only after 90% of the trajectory to avoid upswing acceleration spikes)
-  double hand_force = ctl.robot().forceSensor("LeftHandForceSensor").force().norm();
-  bool impact_sensor_active = (total_time_elapsed_ >= 0.9 * ctl.params_.trajectory.duration);
-  ctl.impact_detected = (impact_sensor_active && hand_force >= ctl.params_.impact.sensor_force_threshold);
 
-  bool stop_height_flag = (ctl.hammer_tip_actual_position_vector.z() < ctl.params_.trajectory.nail_target_position.z());
+  // 1. Bertec early exit (stationary workbench sensor -> zero arm-inertia noise on downswing)
+  bool bertec_impact = bertec_available && downswing_detected_
+                       && (bertec_force >= ctl.params_.impact.bertec_force_threshold);
 
-  if(ctl.impact_detected)
+  // 2. LeftHandForceSensor early exit (always active in experiment & sim; gated after 85% or strong downswing spike)
+  bool lh_sensor_armed = (total_time_elapsed_ >= 0.85 * ctl.params_.trajectory.duration)
+                         || (downswing_detected_ && hand_force >= 1.5 * ctl.params_.impact.sensor_force_threshold);
+  bool lh_impact = lh_sensor_armed && (hand_force >= ctl.params_.impact.sensor_force_threshold);
+
+  // 3. Position fail-safe (hammer tip passes below target Z)
+  bool position_contact = downswing_detected_
+                          && (ctl.hammer_tip_actual_position_vector.z() <= ctl.params_.trajectory.nail_target_position.z() - 0.005);
+
+  // 4. Safety tracking-error guard (optional)
+  bool tracking_error_trip = ctl.params_.safety.enable_tracking_error_guard
+                             && (ctl.max_arm_tracking_error_ > ctl.params_.safety.max_arm_tracking_error);
+
+  bool impact_exit = (bertec_impact || lh_impact || position_contact);
+  bool timeout_exit = (total_time_elapsed_ >= ctl.params_.trajectory.duration + 0.5);
+
+  if(impact_exit || timeout_exit || tracking_error_trip || stop_)
   {
-    ctl.number_of_hits++;
-    mc_rtc::log::info("[HammeringSwing] Impact detected! (Force: {} N, Hit count: {})", hand_force, ctl.number_of_hits);
-    ctl.export_impact_prediction_data();
-    output("STOP");
-    return true;
-  }
+    std::string exit_reason;
+    auto append_reason = [&](const char * name) {
+      if(!exit_reason.empty()) exit_reason += "+";
+      exit_reason += name;
+    };
+    if(bertec_impact) append_reason("BertecForceSensor");
+    if(lh_impact) append_reason("LeftHandForceSensor");
+    if(position_contact) append_reason("PositionContact");
+    if(tracking_error_trip) append_reason("TrackingErrorGuard");
+    if(timeout_exit && !impact_exit) append_reason("DurationTimeout");
+    if(stop_) append_reason("UserStopButton");
 
-  if(total_time_elapsed_ > ctl.params_.trajectory.duration && stop_height_flag)
-  {
-    ctl.number_of_hits++;
-    mc_rtc::log::info("[HammeringSwing] Trajectory duration reached at lowest hammer position. Completing swing.");
-    output("STOP");
-    return true;
-  }
+    ctl.swing_exit_reason_ = exit_reason;
+    ctl.impact_detected = (bertec_impact || lh_impact || position_contact);
 
-  if(stop_)
-  {
-    mc_rtc::log::info("[HammeringSwing] Stop button clicked by user.");
+    // Record dual-sensor readings (show max of current/downswing peak at impact)
+    ctl.last_impact_lh_force_vec_ = (hand_force >= peak_lh_force_norm_) ? lh_force_vec : peak_lh_force_vec_;
+    ctl.last_impact_lh_force_norm_ = std::max(hand_force, peak_lh_force_norm_);
+    ctl.last_impact_bertec_force_vec_ = (bertec_force >= peak_bertec_force_norm_) ? bertec_force_vec : peak_bertec_force_vec_;
+    ctl.last_impact_bertec_force_norm_ = std::max(bertec_force, peak_bertec_force_norm_);
+
+    double detected_z = ctl.realRobot().frame(ctl.params_.hammer_head_frame).position().translation().z();
+
+    // Update target Z from Bertec ONLY if Bertec triggered AND boolean is enabled
+    if(bertec_impact)
+    {
+      ctl.last_bertec_impact_z_ = detected_z;
+      ctl.bertec_triggered_last_hit_ = true;
+      if(ctl.params_.impact.update_z_from_bertec)
+      {
+        double old_z = ctl.params_.trajectory.nail_target_position.z();
+        double new_z = std::max(ctl.params_.impact.min_target_z,
+                                detected_z + ctl.params_.impact.bertec_z_offset);
+        ctl.params_.trajectory.nail_target_position.z() = new_z;
+        mc_rtc::log::info(
+            "[HammeringSwing] Bertec impact detected at z={:.4f} m -> updated nail target Z: {:.4f} m -> {:.4f} m "
+            "(offset={:+.4f} m, min_z={:.2f} m).",
+            detected_z, old_z, new_z, ctl.params_.impact.bertec_z_offset, ctl.params_.impact.min_target_z);
+      }
+    }
+    else
+    {
+      ctl.bertec_triggered_last_hit_ = false;
+    }
+
+    if(!stop_)
+    {
+      ctl.number_of_hits++;
+    }
+
+    mc_rtc::log::info(
+        "[HammeringSwing] Hit {}/{} exited via [{}] | LeftHandForce: {:.1f} N [{:.1f}, {:.1f}, {:.1f}] | "
+        "BertecForce: {:.1f} N [{:.1f}, {:.1f}, {:.1f}] (conn={}, sim={}) | RealHammerZ: {:.4f} m | TargetZ: {:.4f} m",
+        ctl.number_of_hits, ctl.params_.impact.max_hits, exit_reason,
+        ctl.last_impact_lh_force_norm_,
+        ctl.last_impact_lh_force_vec_.x(), ctl.last_impact_lh_force_vec_.y(), ctl.last_impact_lh_force_vec_.z(),
+        ctl.last_impact_bertec_force_norm_,
+        ctl.last_impact_bertec_force_vec_.x(), ctl.last_impact_bertec_force_vec_.y(), ctl.last_impact_bertec_force_vec_.z(),
+        ctl.bertec_connected_, ctl.sim_bertec_from_hand_,
+        detected_z, ctl.params_.trajectory.nail_target_position.z());
+
+    if(ctl.impact_detected)
+    {
+      ctl.export_impact_prediction_data();
+    }
+
     output("STOP");
     return true;
   }
@@ -402,20 +553,17 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   }
   ctl.impulsive_constraint_flag = false;
 
+  // Zero-snap handoff into HammeringRetract: lock posture target to current q (NOT pre-swing initial_posture_)
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
   {
     posture->refAccel(Eigen::VectorXd::Zero(ctl.robot().tvmRobot().qJoints()->size()));
-    if (!initial_posture_.empty()) {
-        posture->posture(initial_posture_);
-    }
-    
-    // Restore full dimWeight
+    posture->posture(ctl.robot().mbc().q);
+
     Eigen::VectorXd dimW = posture->dimWeight();
     dimW.setOnes();
     posture->dimWeight(dimW);
 
-    // Restore jointGains to base stiffness/damping
     std::vector<tasks::qp::JointGains> jgs;
     for(const auto & joint_name : mass_maximization_active_joints)
     {
@@ -428,7 +576,7 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   }
 
   rm_logs(ctl_);
-  mc_rtc::log::info("[HammeringSwing] Tasks and constraints cleaned up.");
+  mc_rtc::log::info("[HammeringSwing] Tasks and constraints cleaned up cleanly (zero-snap handoff).");
 }
 
 double HammeringSwing::vector_error(const Eigen::Vector3d & va, const Eigen::Vector3d & vb) const
@@ -467,176 +615,159 @@ void HammeringSwing::rm_logs(mc_control::fsm::Controller & ctl_)
 
 const double HammeringSwing::compute_effective_mass_with_mbc(
     rbd::MultiBodyConfig mbc,
-    mc_control::fsm::Controller &ctl_,
-    const Eigen::Vector3d &normal_vector) const
+    mc_control::fsm::Controller & ctl_,
+    const Eigen::Vector3d & normal_vector) const
 {
-    HammeringTask_Torque &ctl = static_cast<HammeringTask_Torque &>(ctl_);
-    ctl.robot().forwardKinematics(mbc);
-    const rbd::MultiBody &robot_mb = ctl.robot().mb();
-    rbd::Jacobian jac(robot_mb, ctl.params_.hammer_head_frame);
-    const Eigen::MatrixXd world_jacobian = jac.jacobian(robot_mb, mbc);
-    Eigen::MatrixXd full_jacobian(6, robot_mb.nrDof());
-    jac.fullJacobian(robot_mb, world_jacobian, full_jacobian);
-    const Eigen::MatrixXd Jv = full_jacobian.bottomRows(3);
-    
-    rbd::ForwardDynamics fd(robot_mb);
-    fd.computeH(robot_mb, mbc);
-    const Eigen::MatrixXd &M = fd.H();
-    auto M_ldlt = M.ldlt();
+  HammeringTask_Torque & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  ctl.robot().forwardKinematics(mbc);
+  const rbd::MultiBody & robot_mb = ctl.robot().mb();
+  rbd::Jacobian jac(robot_mb, ctl.params_.hammer_head_frame);
+  const Eigen::MatrixXd world_jacobian = jac.jacobian(robot_mb, mbc);
+  Eigen::MatrixXd full_jacobian(6, robot_mb.nrDof());
+  jac.fullJacobian(robot_mb, world_jacobian, full_jacobian);
+  const Eigen::MatrixXd Jv = full_jacobian.bottomRows(3);
 
-    const Eigen::VectorXd JvT_n = Jv.transpose() * normal_vector;
-    const Eigen::VectorXd Minv_JvT_n = M_ldlt.solve(JvT_n);
-    
-    double unconstrained_inv_inertia = JvT_n.dot(Minv_JvT_n);
-    
-    // Compute contact jacobians for active contacts dynamically
-    struct ContactInfo {
-        std::string bodyName;
-        double mu;
-        double X_foot;
-        double Y_foot;
-    };
-    std::vector<ContactInfo> active_contacts;
-    
-    for(const auto & contact : ctl.contacts())
-    {
-        std::string r1_name = contact.r1.value_or(ctl.robot().name());
-        std::string r2_name = contact.r2.value_or(ctl.robot().name());
-        
-        std::string surface_name = "";
-        if(r1_name == ctl.robot().name()) {
-            surface_name = contact.r1Surface;
-        } else if(r2_name == ctl.robot().name()) {
-            surface_name = contact.r2Surface;
-        }
-        
-        if(!surface_name.empty() && ctl.robot().hasSurface(surface_name))
-        {
-            const mc_rbdyn::Surface & surf = ctl.robot().surface(surface_name);
-            ContactInfo info;
-            info.bodyName = surf.bodyName();
-            info.mu = contact.friction;
-            info.X_foot = 0.05; // Fallback defaults
-            info.Y_foot = 0.05;
-            
-            const mc_rbdyn::PlanarSurface * ps = dynamic_cast<const mc_rbdyn::PlanarSurface*>(&surf);
-            if(ps)
-            {
-                const auto & pts = ps->planarPoints();
-                if(!pts.empty())
-                {
-                    double min_x = 0, max_x = 0, min_y = 0, max_y = 0;
-                    for(const auto & pt : pts)
-                    {
-                        min_x = std::min(min_x, pt.first);
-                        max_x = std::max(max_x, pt.first);
-                        min_y = std::min(min_y, pt.second);
-                        max_y = std::max(max_y, pt.second);
-                    }
-                    info.X_foot = std::max(std::abs(min_x), std::abs(max_x));
-                    info.Y_foot = std::max(std::abs(min_y), std::abs(max_y));
-                }
-            }
-            active_contacts.push_back(info);
-        }
-    }
+  rbd::ForwardDynamics fd(robot_mb);
+  fd.computeH(robot_mb, mbc);
+  const Eigen::MatrixXd & M = fd.H();
+  auto M_ldlt = M.ldlt();
 
-    Eigen::MatrixXd Jc(6 * active_contacts.size(), robot_mb.nrDof());
-    Jc.setZero();
-    for(size_t i = 0; i < active_contacts.size(); ++i)
+  const Eigen::VectorXd JvT_n = Jv.transpose() * normal_vector;
+  const Eigen::VectorXd Minv_JvT_n = M_ldlt.solve(JvT_n);
+  double unconstrained_inv_inertia = JvT_n.dot(Minv_JvT_n);
+
+  struct ContactInfo
+  {
+    std::string bodyName;
+    double mu;
+    double X_foot;
+    double Y_foot;
+  };
+  std::vector<ContactInfo> active_contacts;
+
+  for(const auto & contact : ctl.contacts())
+  {
+    std::string r1_name = contact.r1.value_or(ctl.robot().name());
+    std::string r2_name = contact.r2.value_or(ctl.robot().name());
+
+    std::string surface_name = "";
+    if(r1_name == ctl.robot().name()) surface_name = contact.r1Surface;
+    else if(r2_name == ctl.robot().name()) surface_name = contact.r2Surface;
+
+    if(!surface_name.empty() && ctl.robot().hasSurface(surface_name))
     {
-        if(ctl.robot().hasBody(active_contacts[i].bodyName))
+      const mc_rbdyn::Surface & surf = ctl.robot().surface(surface_name);
+      ContactInfo info;
+      info.bodyName = surf.bodyName();
+      info.mu = contact.friction;
+      info.X_foot = 0.05;
+      info.Y_foot = 0.05;
+
+      const mc_rbdyn::PlanarSurface * ps = dynamic_cast<const mc_rbdyn::PlanarSurface *>(&surf);
+      if(ps)
+      {
+        const auto & pts = ps->planarPoints();
+        if(!pts.empty())
         {
-            rbd::Jacobian jac_c(robot_mb, active_contacts[i].bodyName);
-            Eigen::MatrixXd Jc_world = jac_c.jacobian(robot_mb, mbc);
-            Eigen::MatrixXd Jc_full(6, robot_mb.nrDof());
-            jac_c.fullJacobian(robot_mb, Jc_world, Jc_full);
-            Jc.middleRows(i * 6, 6) = Jc_full;
+          double min_x = 0, max_x = 0, min_y = 0, max_y = 0;
+          for(const auto & pt : pts)
+          {
+            min_x = std::min(min_x, pt.first);
+            max_x = std::max(max_x, pt.first);
+            min_y = std::min(min_y, pt.second);
+            max_y = std::max(max_y, pt.second);
+          }
+          info.X_foot = std::max(std::abs(min_x), std::abs(max_x));
+          info.Y_foot = std::max(std::abs(min_y), std::abs(max_y));
         }
+      }
+      active_contacts.push_back(info);
     }
-    
-    Eigen::MatrixXd Minv_JcT = Eigen::MatrixXd::Zero(robot_mb.nrDof(), Jc.rows());
-    for(int i = 0; i < Jc.rows(); ++i)
+  }
+
+  Eigen::MatrixXd Jc(6 * active_contacts.size(), robot_mb.nrDof());
+  Jc.setZero();
+  for(size_t i = 0; i < active_contacts.size(); ++i)
+  {
+    if(ctl.robot().hasBody(active_contacts[i].bodyName))
     {
-        Minv_JcT.col(i) = M_ldlt.solve(Jc.row(i).transpose());
+      rbd::Jacobian jac_c(robot_mb, active_contacts[i].bodyName);
+      Eigen::MatrixXd Jc_world = jac_c.jacobian(robot_mb, mbc);
+      Eigen::MatrixXd Jc_full(6, robot_mb.nrDof());
+      jac_c.fullJacobian(robot_mb, Jc_world, Jc_full);
+      Jc.middleRows(i * 6, 6) = Jc_full;
     }
-    Eigen::MatrixXd Lambda_contact = Jc * Minv_JcT;
-    Lambda_contact.diagonal().array() += 1e-5; // Damping for singularities/overconstraints
-    
-    Eigen::VectorXd v2 = Jc * Minv_JvT_n;
-    
-    // Required impulsive contact reaction if perfectly bolted
-    Eigen::VectorXd p_bolted = -Lambda_contact.ldlt().solve(v2);
-    
-    // Project the bolted impulse onto the exact URDF Unilateral and Friction Cone limits
-    Eigen::VectorXd p_actual = p_bolted;
-    double mu_tau = 0.05; // Constant torsional friction
-    
-    for(size_t i = 0; i < active_contacts.size(); ++i)
+  }
+
+  Eigen::MatrixXd Minv_JcT = Eigen::MatrixXd::Zero(robot_mb.nrDof(), Jc.rows());
+  for(int i = 0; i < Jc.rows(); ++i)
+  {
+    Minv_JcT.col(i) = M_ldlt.solve(Jc.row(i).transpose());
+  }
+  Eigen::MatrixXd Lambda_contact = Jc * Minv_JcT;
+  Lambda_contact.diagonal().array() += 1e-5;
+
+  Eigen::VectorXd v2 = Jc * Minv_JvT_n;
+  Eigen::VectorXd p_bolted = -Lambda_contact.ldlt().solve(v2);
+
+  Eigen::VectorXd p_actual = p_bolted;
+  double mu_tau = 0.05;
+
+  for(size_t i = 0; i < active_contacts.size(); ++i)
+  {
+    int idx = i * 6;
+    double f_z = p_actual(idx + 5);
+    if(f_z <= 0.0)
     {
-        int idx = i * 6;
-        double f_z = p_actual(idx + 5);
-        
-        if(f_z <= 0.0)
-        {
-            p_actual.segment<6>(idx).setZero();
-        }
-        else
-        {
-            double f_lat = std::sqrt(p_actual(idx + 3)*p_actual(idx + 3) + p_actual(idx + 4)*p_actual(idx + 4));
-            double mu = active_contacts[i].mu;
-            if(f_lat > mu * f_z)
-            {
-                p_actual(idx + 3) *= (mu * f_z) / f_lat;
-                p_actual(idx + 4) *= (mu * f_z) / f_lat;
-            }
-            
-            double X_limit = active_contacts[i].X_foot * f_z;
-            double Y_limit = active_contacts[i].Y_foot * f_z;
-            p_actual(idx + 0) = std::max(-Y_limit, std::min(p_actual(idx + 0), Y_limit));
-            p_actual(idx + 1) = std::max(-X_limit, std::min(p_actual(idx + 1), X_limit));
-            p_actual(idx + 2) = std::max(-mu_tau * f_z, std::min(p_actual(idx + 2), mu_tau * f_z));
-        }
+      p_actual.segment<6>(idx).setZero();
     }
-    
-    // Actual unilateral/frictional constrained inverse inertia:
-    // Delta_dot_x = J_v M^-1 J_v^T n + J_v M^-1 J_c^T p_actual
-    // n^T Delta_dot_x = unconstrained_inv_inertia + v2^T p_actual
-    double actual_inv_inertia = unconstrained_inv_inertia + v2.dot(p_actual);
-    
-    if(std::abs(actual_inv_inertia) < 1e-12)
+    else
     {
-        return 0.0;
+      double f_lat = std::sqrt(p_actual(idx + 3) * p_actual(idx + 3) + p_actual(idx + 4) * p_actual(idx + 4));
+      double mu = active_contacts[i].mu;
+      if(f_lat > mu * f_z)
+      {
+        p_actual(idx + 3) *= (mu * f_z) / f_lat;
+        p_actual(idx + 4) *= (mu * f_z) / f_lat;
+      }
+      double X_limit = active_contacts[i].X_foot * f_z;
+      double Y_limit = active_contacts[i].Y_foot * f_z;
+      p_actual(idx + 0) = std::max(-Y_limit, std::min(p_actual(idx + 0), Y_limit));
+      p_actual(idx + 1) = std::max(-X_limit, std::min(p_actual(idx + 1), X_limit));
+      p_actual(idx + 2) = std::max(-mu_tau * f_z, std::min(p_actual(idx + 2), mu_tau * f_z));
     }
-    return 1.0 / actual_inv_inertia;
+  }
+
+  double actual_inv_inertia = unconstrained_inv_inertia + v2.dot(p_actual);
+  if(std::abs(actual_inv_inertia) < 1e-12) return 0.0;
+  return 1.0 / actual_inv_inertia;
 }
 
 Eigen::VectorXd HammeringSwing::compute_emass_gradient_backward_difference_mbc(
-    const rbd::MultiBodyConfig &mbc,
-    mc_control::fsm::Controller &ctl_,
-    const Eigen::Vector3d &normal_vector,
-    const std::vector<std::string> &active_joints) const
+    const rbd::MultiBodyConfig & mbc,
+    mc_control::fsm::Controller & ctl_,
+    const Eigen::Vector3d & normal_vector,
+    const std::vector<std::string> & active_joints) const
 {
-    HammeringTask_Torque &ctl = static_cast<HammeringTask_Torque &>(ctl_);
-    const rbd::MultiBody &robot_mb = ctl.robot().mb();
-    constexpr double epsilon = 1e-5;
-    
-    Eigen::VectorXd gradient = Eigen::VectorXd::Zero(robot_mb.nrDof());
-    const double effective_mass_current = compute_effective_mass_with_mbc(mbc, ctl_, normal_vector);
+  HammeringTask_Torque & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  const rbd::MultiBody & robot_mb = ctl.robot().mb();
+  constexpr double epsilon = 1e-5;
 
-    for(const auto &joint_name : active_joints)
-    {
-        const unsigned int joint_mb_index = robot_mb.jointIndexByName(joint_name);
-        const int dof_index = robot_mb.jointPosInDof(joint_mb_index);
+  Eigen::VectorXd gradient = Eigen::VectorXd::Zero(robot_mb.nrDof());
+  const double effective_mass_current = compute_effective_mass_with_mbc(mbc, ctl_, normal_vector);
 
-        rbd::MultiBodyConfig mbc_minus = mbc;
-        mbc_minus.q[joint_mb_index][0] -= epsilon;
+  for(const auto & joint_name : active_joints)
+  {
+    const unsigned int joint_mb_index = robot_mb.jointIndexByName(joint_name);
+    const int dof_index = robot_mb.jointPosInDof(joint_mb_index);
 
-        const double effective_mass_minus = compute_effective_mass_with_mbc(mbc_minus, ctl_, normal_vector);
+    rbd::MultiBodyConfig mbc_minus = mbc;
+    mbc_minus.q[joint_mb_index][0] -= epsilon;
 
-        gradient(dof_index) = (effective_mass_current - effective_mass_minus) / epsilon;
-    }
-    return gradient;
+    const double effective_mass_minus = compute_effective_mass_with_mbc(mbc_minus, ctl_, normal_vector);
+    gradient(dof_index) = (effective_mass_current - effective_mass_minus) / epsilon;
+  }
+  return gradient;
 }
 
 EXPORT_SINGLE_STATE("HammeringSwing", HammeringSwing)

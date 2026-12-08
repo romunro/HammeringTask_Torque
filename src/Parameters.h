@@ -11,45 +11,52 @@
 
 struct StabilizerParams
 {
-  double torso_stiffness = 50.0;
-  double torso_damping = 25.0;
-  double torso_weight = 300.0;
-  double torso_pitch = -0.05;
+  double torso_stiffness = 10.0;
+  double torso_damping = 6.32;
+  double torso_weight = 100.0;
+  double torso_pitch = 0.0;
 
-  double pelvis_stiffness = 1000.0;
-  double pelvis_damping = 100.0;
-  double pelvis_weight = 2000.0;
+  double pelvis_stiffness = 10.0;
+  double pelvis_damping = 6.32;
+  double pelvis_weight = 100.0;
 
-  Eigen::Vector2d dcm_p = {3.0, 3.0};
-  Eigen::Vector2d dcm_i = {1.5, 1.5};
-  Eigen::Vector2d dcm_d = {1.2, 1.2};
+  Eigen::Vector2d dcm_p = {4.0, 4.0};
+  Eigen::Vector2d dcm_i = {10.0, 10.0};
+  Eigen::Vector2d dcm_d = {0.2, 0.2};
+  double comd_error_gain = 1.0;
+  double dcm_integrator_time_constant = 15.0;
+  double dcm_derivator_time_constant = 5.0;
 
-  Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 500.0};
-  Eigen::Vector3d com_damping = {70.0, 70.0, 50.0};
+  Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 100.0};
+  Eigen::Vector3d com_damping = {63.25, 63.25, 20.0};
   double com_weight = 1000.0;
-  Eigen::Vector3d com_dim_weight = {1.0, 1.0, 0.5};
-  double com_height = 0.94;
-  bool has_com_height = true;
+  Eigen::Vector3d com_dim_weight = {1.0, 1.0, 1.0};
+  double com_height = 0.962871;
+  bool has_com_height = false;
 
   double contact_weight = 100000.0;
   sva::MotionVecd contact_stiffness = sva::MotionVecd({1.0, 1.0, 1.0}, {1.0, 1.0, 1.0});
-  sva::MotionVecd contact_damping = sva::MotionVecd({400.0, 400.0, 400.0}, {400.0, 400.0, 400.0});
-  Eigen::Vector2d contact_admittance = {0.003, 0.003};
+  sva::MotionVecd contact_damping = sva::MotionVecd({150.0, 150.0, 150.0}, {150.0, 150.0, 150.0});
+  Eigen::Vector2d contact_admittance = {0.0035, 0.0035};
   mc_rbdyn::Gains3d df_admittance = {0.0, 0.0, 0.0001};
-  mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 1.0};
+  mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 0.0};
+
+  Eigen::Vector2d zmpcc_com_admittance = {0.0, 0.0};
+  double zmpcc_max_com_offset = 0.05;
+  double zmpcc_integrator_leak_rate = 0.1;
 };
 
 struct PostureParams
 {
-  double base_weight = 500.0;
-  double base_stiffness = 100.0;
-  double base_damping = 20.0;
+  double base_weight = 8.0;
+  double base_stiffness = 2.0;
+  double base_damping = 10.0;
   
-  double return_ramp_duration = 5.0;
+  double return_ramp_duration = 4.0;
 
   double arm_nullspace_weight = 0.01;
-  double arm_nullspace_stiffness = 100.0;
-  double arm_nullspace_damping = 20.0;
+  double arm_nullspace_stiffness = 10.0;
+  double arm_nullspace_damping = 6.32;
 };
 
 struct TrajectoryParams
@@ -76,7 +83,7 @@ struct VectorOrientationParams
 struct ImpulseParams
 {
   double c_res = 1.0;
-  double delta_t = 0.001;
+  double delta_t = 0.050;
   double limit_multiplier = 1.0;
   double lambda_high = 60.0;
   double lambda_low = 25.0;
@@ -85,8 +92,8 @@ struct ImpulseParams
   double activation_height = 0.0;
   bool linear_impulsive_torque_ctr_flag = true;
   std::array<double, 3> damping = {0.1, 0.01, 0.5};
-  double velocity_percentage = 0.9;
-  bool infTorque = true;
+  double velocity_percentage = 0.7;
+  bool infTorque = false;
   double filter_cutoff_frequency = 5.0;
 };
 
@@ -127,8 +134,19 @@ struct PeakTorqueCBFParams
 struct ImpactDetectionParams
 {
   double nail_force_threshold = 100.0;
-  double sensor_force_threshold = 250.0;
+  double sensor_force_threshold = 200.0;
+  double bertec_force_threshold = 50.0;
+  bool update_z_from_bertec = true;
+  double bertec_z_offset = -0.005; // Default -5 mm deeper on next hit
+  double min_target_z = 0.70;      // Safety floor [m]
   int max_hits = 1;
+};
+
+struct SafetyParams
+{
+  bool enable_tracking_error_guard = false;
+  double max_arm_tracking_error = 0.20; // [rad]
+  double max_arm_motor_current = 30.0;  // [A]
 };
 
 struct FrictionParams
@@ -143,19 +161,23 @@ struct FrictionParams
 
 struct RetractParams
 {
-  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.3};
-  double transform_task_stiffness = 100.0;
-  double transform_task_weight = 100.0;
+  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.20};
+  double transform_task_stiffness = 40.0;
+  double transform_task_damping = 0.0; // 0 -> auto 2*sqrt(k)
+  double initial_damping = 45.0;       // Pure viscous brake while stiffness == 0
+  double transform_task_weight = 150.0;
+  double orientation_dim_weight = 0.25;
   double posture_task_stiffness = 1.0;
-  double posture_task_weight = 10.0;
+  double posture_task_weight = 5.0;
   double compliant_ramp_duration = 1.5;
+  double settle_duration = 0.5;
   bool show_target = false;
-  double timeout = 2.0;
+  double timeout = 3.5;
 };
 
 struct ControllerParams
 {
-  std::string control_mode = "Torque";
+  std::string control_mode = "Position";
   double timestep = 0.005;
   std::string hammer_head_frame = "Hammer_head";
   std::string nail_frame = "nail";
@@ -178,6 +200,7 @@ struct ControllerParams
   ImpulseParams impulse;
   PeakTorqueCBFParams peak_torque;
   ImpactDetectionParams impact;
+  SafetyParams safety;
   FrictionParams friction;
   RetractParams retract;
 
