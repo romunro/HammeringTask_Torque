@@ -7,6 +7,7 @@
 #include <string>
 #include <array>
 #include <vector>
+#include <map>
 
 struct StabilizerParams
 {
@@ -21,7 +22,10 @@ struct StabilizerParams
 
   Eigen::Vector2d dcm_p = {4.0, 4.0};
   Eigen::Vector2d dcm_i = {10.0, 10.0};
-  Eigen::Vector2d dcm_d = {0.5, 0.5};
+  Eigen::Vector2d dcm_d = {0.2, 0.2};
+  double comd_error_gain = 1.0;
+  double dcm_integrator_time_constant = 15.0;
+  double dcm_derivator_time_constant = 5.0;
 
   Eigen::Vector3d com_stiffness = {1000.0, 1000.0, 100.0};
   Eigen::Vector3d com_damping = {63.25, 63.25, 20.0};
@@ -30,27 +34,29 @@ struct StabilizerParams
   double com_height = 0.962871;
   bool has_com_height = false;
 
-  double contact_weight = 10000.0;
+  double contact_weight = 100000.0;
   sva::MotionVecd contact_stiffness = sva::MotionVecd({1.0, 1.0, 1.0}, {1.0, 1.0, 1.0});
-  sva::MotionVecd contact_damping = sva::MotionVecd({300.0, 300.0, 300.0}, {300.0, 300.0, 300.0});
-  Eigen::Vector2d contact_admittance = {0.008, 0.008};
+  sva::MotionVecd contact_damping = sva::MotionVecd({150.0, 150.0, 150.0}, {150.0, 150.0, 150.0});
+  Eigen::Vector2d contact_admittance = {0.0035, 0.0035};
   mc_rbdyn::Gains3d df_admittance = {0.0, 0.0, 0.0001};
   mc_rbdyn::Gains3d df_damping = {0.0, 0.0, 0.0};
 
   Eigen::Vector2d zmpcc_com_admittance = {0.0, 0.0};
+  double zmpcc_max_com_offset = 0.05;
+  double zmpcc_integrator_leak_rate = 0.1;
 };
 
 struct PostureParams
 {
-  double base_weight = 5.0;
-  double base_stiffness = 1.0;
-  double base_damping = 15.0;
+  double base_weight = 8.0;
+  double base_stiffness = 2.0;
+  double base_damping = 10.0;
   
-  double return_ramp_duration = 3.5;
+  double return_ramp_duration = 4.0;
 
   double arm_nullspace_weight = 0.01;
-  double arm_nullspace_stiffness = 100.0;
-  double arm_nullspace_damping = 20.0;
+  double arm_nullspace_stiffness = 10.0;
+  double arm_nullspace_damping = 6.32;
 };
 
 struct TrajectoryParams
@@ -77,7 +83,7 @@ struct VectorOrientationParams
 struct ImpulseParams
 {
   double c_res = 1.0;
-  double delta_t = 0.001;
+  double delta_t = 0.050;
   double limit_multiplier = 1.0;
   double lambda_high = 60.0;
   double lambda_low = 25.0;
@@ -86,16 +92,61 @@ struct ImpulseParams
   double activation_height = 0.0;
   bool linear_impulsive_torque_ctr_flag = true;
   std::array<double, 3> damping = {0.1, 0.01, 0.5};
-  double velocity_percentage = 0.9;
-  bool infTorque = true;
+  double velocity_percentage = 0.7;
+  bool infTorque = false;
   double filter_cutoff_frequency = 5.0;
+};
+
+struct JointFrictionParams
+{
+  double K = 5000.0;   // Presliding elasticity [Nm/rad]
+  double B = 50.0;     // Presliding damping [Nms/rad]
+  double F_S = 2.5;    // Breakaway static friction torque [Nm]
+  double F_C = 0.4;    // Coulomb friction torque [Nm]
+  double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
+  double D = 4.5;      // Viscous damping coefficient [Nms/rad]
+};
+
+struct PeakTorqueCBFParams
+{
+  bool enable = false;
+  double gamma = 25.0;                   // CBF convergence rate parameter
+  double torque_limit_multiplier = 0.85; // 85% of URDF tu to protect gearboxes
+  double update_frequency = 50.0;        // Background worker frequency in Hz
+
+  // Cisneros chattering-free drive-train elastoplastic friction model parameters
+  // Note: These values are approached values by inference (guessing the harmonic drive number)
+  // and are fitted to the Cisneros Chattering free model. These values do not represent real experiment fitted data.
+  double K = 5000.0;   // Presliding elasticity [Nm/rad]
+  double B = 50.0;     // Presliding damping [Nms/rad]
+  double F_S = 2.5;    // Breakaway static friction torque [Nm]
+  double F_C = 0.4;    // Coulomb friction torque [Nm]
+  double v_S = 0.06;   // Stribeck velocity threshold [rad/s]
+  double D = 4.5;      // Viscous damping coefficient [Nms/rad]
+
+  // Optional per-joint elastoplastic friction parameters (from robot module config)
+  std::map<std::string, JointFrictionParams> joint_friction;
+
+  // Physical drivetrain impact torque limits per joint [Nm] (from robot module config)
+  std::map<std::string, double> impact_limits;
 };
 
 struct ImpactDetectionParams
 {
   double nail_force_threshold = 100.0;
-  double sensor_force_threshold = 250.0;
+  double sensor_force_threshold = 200.0;
+  double bertec_force_threshold = 50.0;
+  bool update_z_from_bertec = true;
+  double bertec_z_offset = -0.005; // Default -5 mm deeper on next hit
+  double min_target_z = 0.70;      // Safety floor [m]
   int max_hits = 1;
+};
+
+struct SafetyParams
+{
+  bool enable_tracking_error_guard = false;
+  double max_arm_tracking_error = 0.20; // [rad]
+  double max_arm_motor_current = 30.0;  // [A]
 };
 
 struct FrictionParams
@@ -110,19 +161,23 @@ struct FrictionParams
 
 struct RetractParams
 {
-  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.3};
-  double transform_task_stiffness = 100.0;
-  double transform_task_weight = 100.0;
+  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.20};
+  double transform_task_stiffness = 40.0;
+  double transform_task_damping = 0.0; // 0 -> auto 2*sqrt(k)
+  double initial_damping = 45.0;       // Pure viscous brake while stiffness == 0
+  double transform_task_weight = 150.0;
+  double orientation_dim_weight = 0.25;
   double posture_task_stiffness = 1.0;
-  double posture_task_weight = 10.0;
+  double posture_task_weight = 5.0;
   double compliant_ramp_duration = 1.5;
+  double settle_duration = 0.5;
   bool show_target = false;
-  double timeout = 2.0;
+  double timeout = 3.5;
 };
 
 struct ControllerParams
 {
-  std::string control_mode = "Torque";
+  std::string control_mode = "Position";
   double timestep = 0.005;
   std::string hammer_head_frame = "Hammer_head";
   std::string nail_frame = "nail";
@@ -143,7 +198,9 @@ struct ControllerParams
   TrajectoryParams trajectory;
   VectorOrientationParams vector_orientation;
   ImpulseParams impulse;
+  PeakTorqueCBFParams peak_torque;
   ImpactDetectionParams impact;
+  SafetyParams safety;
   FrictionParams friction;
   RetractParams retract;
 

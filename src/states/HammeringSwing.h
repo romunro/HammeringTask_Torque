@@ -24,8 +24,15 @@ private:
   Eigen::Vector3d end_point_ = Eigen::Vector3d::Zero();
 
   double total_time_elapsed_ = 0.0;
+  bool downswing_detected_ = false;
   bool stop_ = false;
   std::vector<std::vector<double>> initial_posture_;
+
+  // Peak sensor readings tracked during downswing for impact reporting
+  Eigen::Vector3d peak_lh_force_vec_ = Eigen::Vector3d::Zero();
+  double peak_lh_force_norm_ = 0.0;
+  Eigen::Vector3d peak_bertec_force_vec_ = Eigen::Vector3d::Zero();
+  double peak_bertec_force_norm_ = 0.0;
 
   inline static const std::unordered_map<std::string, int> joint_index_map = {
       {"LCY" , 0},
@@ -82,24 +89,11 @@ private:
   Eigen::Vector3d bezier_vel_from_task(const std::shared_ptr<mc_tasks::BSplineTrajectoryTask> & task, double dt) const;
   void add_logs(mc_control::fsm::Controller & ctl);
   void rm_logs(mc_control::fsm::Controller & ctl);
-  /**
-    @brief Compute the effective mass using the mbc object (rbd::MultiBodyConfiguration)
-    @param mbc the MultiBodyConfig of the robot
-    @param ctl_
-    @param normal_vector the vector used to compute the effective mass of the robot
-  */
-  const double compute_effective_mass_with_mbc(rbd::MultiBodyConfig mbc, 
-                                              mc_control::fsm::Controller & ctl_, 
-                                              const Eigen::Vector3d &normal_vector) const;
-  /**
-    @brief Compute the derivative of the effective mass with respect to the robot configuration
-          using backward difference
-    @param mbc the MultiBodyConfig of the robot
-    @param ctl_
-    @param normal_vector the vector used to compute the effective mass of the robot
-  */  
-  Eigen::VectorXd compute_emass_gradient_backward_difference_mbc(const rbd::MultiBodyConfig &mbc,
-                                                                mc_control::fsm::Controller &ctl_,
-                                                                const Eigen::Vector3d &normal_vector,
-                                                                const std::vector<std::string> &active_joints) const;
+  const double compute_effective_mass_with_mbc(rbd::MultiBodyConfig mbc,
+                                              mc_control::fsm::Controller & ctl_,
+                                              const Eigen::Vector3d & normal_vector) const;
+  Eigen::VectorXd compute_emass_gradient_backward_difference_mbc(const rbd::MultiBodyConfig & mbc,
+                                                                mc_control::fsm::Controller & ctl_,
+                                                                const Eigen::Vector3d & normal_vector,
+                                                                const std::vector<std::string> & active_joints) const;
 };

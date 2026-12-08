@@ -12,7 +12,17 @@ set(controller_HDR
 
 add_library(${PROJECT_NAME} SHARED ${controller_SRC} ${controller_HDR})
 set_target_properties(${PROJECT_NAME} PROPERTIES COMPILE_FLAGS "-DHammeringTask_Torque_EXPORTS")
-target_link_libraries(${PROJECT_NAME} PUBLIC mc_rtc::mc_control_fsm)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  MC_HAMMERING_CONFIG_DIR="${MC_CONTROLLER_RUNTIME_INSTALL_PREFIX}/HammeringTask_Torque"
+)
+
+target_include_directories(${PROJECT_NAME} PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+target_link_libraries(${PROJECT_NAME} PUBLIC
+  mc_rtc::mc_control_fsm
+)
 install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION "${MC_RTC_LIBDIR}"
   LIBRARY DESTINATION "${MC_RTC_LIBDIR}"
@@ -24,5 +34,8 @@ find_package(ament_cmake REQUIRED)
 
 target_link_libraries(${PROJECT_NAME}_controller PUBLIC ${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC mc_rtc::mc_rtc_ros ${catkin_LIBRARIES})
+
+add_executable(test_peak_torque_cbf ${CMAKE_CURRENT_SOURCE_DIR}/../test/test_peak_torque_cbf.cpp)
+target_link_libraries(test_peak_torque_cbf PRIVATE ${PROJECT_NAME})
 
 add_subdirectory(states)
