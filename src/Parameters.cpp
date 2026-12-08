@@ -73,6 +73,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(m.has("update_z_from_bertec")) m("update_z_from_bertec", impact.update_z_from_bertec);
     if(m.has("bertec_z_offset")) m("bertec_z_offset", impact.bertec_z_offset);
     if(m.has("min_target_z")) m("min_target_z", impact.min_target_z);
+    if(m.has("early_exit_max_distance")) m("early_exit_max_distance", impact.early_exit_max_distance);
     if(m.has("max_number_of_hits")) m("max_number_of_hits", impact.max_hits);
   }
 
@@ -368,6 +369,11 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(rConf.has("timeout")) rConf("timeout", retract.timeout);
     if(rConf.has("compliant_ramp_duration")) rConf("compliant_ramp_duration", retract.compliant_ramp_duration);
     if(rConf.has("settle_duration")) rConf("settle_duration", retract.settle_duration);
+    if(rConf.has("use_v_plus_ref_vel")) rConf("use_v_plus_ref_vel", retract.use_v_plus_ref_vel);
+    if(rConf.has("v_plus_c_res")) rConf("v_plus_c_res", retract.v_plus_c_res);
+    if(rConf.has("v_plus_damping")) rConf("v_plus_damping", retract.v_plus_damping);
+    if(rConf.has("v_plus_weight")) rConf("v_plus_weight", retract.v_plus_weight);
+    if(rConf.has("v_plus_duration")) rConf("v_plus_duration", retract.v_plus_duration);
   }
 }
 

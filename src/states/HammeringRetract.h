@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Eigen/Core>
 #include <mc_control/fsm/State.h>
+#include <mc_tasks/PostureTask.h>
 #include <mc_tasks/TransformTask.h>
 #include <memory>
 
@@ -13,6 +15,10 @@ struct HammeringRetract : mc_control::fsm::State
 
 private:
   std::shared_ptr<mc_tasks::TransformTask> transform_task_;
+  std::shared_ptr<mc_tasks::PostureTask> left_arm_vel_task_;
+  Eigen::VectorXd v_plus_ref_vel_;
+  bool v_plus_mode_active_ = false;
+  bool transform_task_added_ = false;
   double total_time_elapsed_ = 0.0;
   double settle_timer_ = 0.0;
   double unload_vel_filtered_ = 0.0;

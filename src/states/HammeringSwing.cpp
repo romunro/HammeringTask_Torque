@@ -420,17 +420,22 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     }
   }
 
+  // Proximity deadband: only arm early impact exit once hammer tip is within early_exit_max_distance (default 0.20 m) of target
+  double dist_to_target = (ctl.hammer_tip_actual_position_vector - ctl.params_.trajectory.nail_target_position).norm();
+  bool within_impact_zone = (dist_to_target <= ctl.params_.impact.early_exit_max_distance);
+
   // 1. Bertec early exit (stationary workbench sensor -> zero arm-inertia noise on downswing)
-  bool bertec_impact = bertec_available && downswing_detected_
+  bool bertec_impact = bertec_available && downswing_detected_ && within_impact_zone
                        && (bertec_force >= ctl.params_.impact.bertec_force_threshold);
 
-  // 2. LeftHandForceSensor early exit (always active in experiment & sim; gated after 85% or strong downswing spike)
-  bool lh_sensor_armed = (total_time_elapsed_ >= 0.85 * ctl.params_.trajectory.duration)
-                         || (downswing_detected_ && hand_force >= 1.5 * ctl.params_.impact.sensor_force_threshold);
+  // 2. LeftHandForceSensor early exit (always active in experiment & sim; gated inside proximity zone)
+  bool lh_sensor_armed = within_impact_zone
+                         && ((total_time_elapsed_ >= 0.85 * ctl.params_.trajectory.duration)
+                             || (downswing_detected_ && hand_force >= 1.5 * ctl.params_.impact.sensor_force_threshold));
   bool lh_impact = lh_sensor_armed && (hand_force >= ctl.params_.impact.sensor_force_threshold);
 
-  // 3. Position fail-safe (hammer tip passes below target Z)
-  bool position_contact = downswing_detected_
+  // 3. Position fail-safe (hammer tip passes below target Z while inside proximity zone)
+  bool position_contact = downswing_detected_ && within_impact_zone
                           && (ctl.hammer_tip_actual_position_vector.z() <= ctl.params_.trajectory.nail_target_position.z() - 0.005);
 
   // 4. Safety tracking-error guard (optional)

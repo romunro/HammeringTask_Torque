@@ -139,6 +139,7 @@ struct ImpactDetectionParams
   bool update_z_from_bertec = true;
   double bertec_z_offset = -0.005; // Default -5 mm deeper on next hit
   double min_target_z = 0.70;      // Safety floor [m]
+  double early_exit_max_distance = 0.20; // Must be within 20 cm of target to trigger early impact exit [m]
   int max_hits = 1;
 };
 
@@ -164,7 +165,7 @@ struct RetractParams
   Eigen::Vector3d retract_offset = {0.0, 0.0, 0.20};
   double transform_task_stiffness = 40.0;
   double transform_task_damping = 0.0; // 0 -> auto 2*sqrt(k)
-  double initial_damping = 45.0;       // Pure viscous brake while stiffness == 0
+  double initial_damping = 45.0;       // Fallback pure viscous brake when v+ refVel is disabled
   double transform_task_weight = 150.0;
   double orientation_dim_weight = 0.25;
   double posture_task_stiffness = 1.0;
@@ -173,6 +174,13 @@ struct RetractParams
   double settle_duration = 0.5;
   bool show_target = false;
   double timeout = 3.5;
+
+  // Option A: Predicted post-impact generalized velocity v+ as left-arm joint-space refVel
+  bool use_v_plus_ref_vel = true;
+  double v_plus_c_res = 0.5;       // Physical restitution coefficient used to predict v+
+  double v_plus_damping = 25.0;    // Pure velocity-tracking damping on left-arm joints [1/s]
+  double v_plus_weight = 500.0;    // Weight of left-arm v+ velocity task during shock absorption
+  double v_plus_duration = 0.20;   // Smooth cosine decay & handoff duration [s]
 };
 
 struct ControllerParams

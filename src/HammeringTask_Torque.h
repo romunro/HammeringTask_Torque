@@ -94,6 +94,9 @@ public:
   Eigen::Matrix6d P_n = Eigen::Matrix6d::Zero();
   double retract_active_stiffness = 0.0;
   double retract_active_damping = 0.0;
+  double retract_v_plus_vn_minus = 0.0;
+  double retract_v_plus_vn_plus = 0.0;
+  double retract_v_plus_active_scale = 0.0;
   Eigen::Vector3d retract_impact_point = Eigen::Vector3d::Zero();
 
   // Runtime State

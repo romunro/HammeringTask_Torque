@@ -400,5 +400,8 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("pelvis_eval_norm", this, [&, this]() { return pelvis_eval_norm; });
   logger().addLogEntry("torso_eval_norm", this, [&, this]() { return torso_eval_norm; });
   logger().addLogEntry("contacts_eval_norm", this, [&, this]() { return contacts_eval_norm; });
+  logger().addLogEntry("retract_v_plus_vn_minus", this, [this]() { return retract_v_plus_vn_minus; });
+  logger().addLogEntry("retract_v_plus_vn_plus", this, [this]() { return retract_v_plus_vn_plus; });
+  logger().addLogEntry("retract_v_plus_active_scale", this, [this]() { return retract_v_plus_active_scale; });
 }
 

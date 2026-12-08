@@ -75,6 +75,7 @@ global_controller_params:
     update_z_from_bertec: true
     bertec_z_offset: -0.005
     min_target_z: 0.70
+    early_exit_max_distance: 0.20
     max_number_of_hits: 1
   safety:
     enable_tracking_error_guard: false
@@ -212,6 +213,11 @@ states:
     orientation_dim_weight: 0.25
     compliant_ramp_duration: 1.5
     settle_duration: 0.5
+    use_v_plus_ref_vel: true
+    v_plus_c_res: 0.5
+    v_plus_damping: 25.0
+    v_plus_weight: 500.0
+    v_plus_duration: 0.20
     posture_task_stiffness: 1.0
     posture_task_weight: 5.0
     timeout: 3.5
