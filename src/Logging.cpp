@@ -359,19 +359,19 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
   logger().addLogEntry("peak_torque_cbf_active", this, [this]() { return peak_torque_cbf_active; });
   logger().addLogEntry("peak_torque_cbf_worker_solve_ms", this, [this]() {
-    return peakTorqueConstraint ? peakTorqueConstraint->lastSolveTimeMs() : 0.0;
+    return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastSolveTimeMs() : 0.0;
   });
   logger().addLogEntry("peak_torque_cbf_effective_horizon_ms", this, [this]() {
-    return peakTorqueConstraint ? peakTorqueConstraint->lastEffectiveHorizon() * 1000.0 : 0.0;
+    return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastEffectiveHorizon() * 1000.0 : 0.0;
   });
   logger().addLogEntry("peak_torque_cbf_omega_min", this, [this]() {
-    return peakTorqueConstraint ? peakTorqueConstraint->lastOmegaMin() : 0.0;
+    return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastOmegaMin() : 0.0;
   });
   logger().addLogEntry("peak_torque_cbf_T_sim_0_ms", this, [this]() {
-    return peakTorqueConstraint ? peakTorqueConstraint->lastTSim0() * 1000.0 : 0.0;
+    return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastTSim0() * 1000.0 : 0.0;
   });
   logger().addLogEntry("peak_torque_cbf_buffer_seq", this, [this]() {
-    return peakTorqueConstraint ? peakTorqueConstraint->updateSeq() : 0;
+    return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->updateSeq() : 0;
   });
   logger().addLogEntry("peak_torque_cbf_gamma", this, [this]() {
     return (peakTorqueConstraint && peakTorqueConstraint->function())

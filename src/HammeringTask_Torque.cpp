@@ -273,141 +273,150 @@ bool HammeringTask_Torque::run()
     }
   }
 
-  // Jacobians for hammer head (using cached rbd::Jacobian)
-  const auto & world_frame_jacobian = hammer_jac_->jacobian(robot().mb(), robot().mbc());
-  Eigen::MatrixXd J_(6, robot().mb().nrDof());
-  hammer_jac_->fullJacobian(robot().mb(), world_frame_jacobian, J_);
-
-  const auto & world_frame_jacobian_dot = hammer_jac_->jacobianDot(robot().mb(), robot().mbc());
-  Eigen::MatrixXd J_d(6, robot().mb().nrDof());
-  hammer_jac_->fullJacobian(robot().mb(), world_frame_jacobian_dot, J_d);
-
-  // Sensor frame jacobian
-  Eigen::MatrixXd J_Larm_sensor_ = Eigen::MatrixXd::Zero(6, robot().mb().nrDof());
-  if(sensor_jac_)
+  // Legacy heuristic ImpulseConstraint telemetry (59x59 Coriolis + computeH + matrix products):
+  // only compute when ImpulseConstraint is active so RT budget (~0.7 ms/tick) is preserved.
+  if(impulseConstraint || impulsive_constraint_flag)
   {
-    const auto & world_frame_jacobian_Larm_sensor = sensor_jac_->jacobian(robot().mb(), robot().mbc());
-    sensor_jac_->fullJacobian(robot().mb(), world_frame_jacobian_Larm_sensor, J_Larm_sensor_);
-  }
+    // Jacobians for hammer head (using cached rbd::Jacobian)
+    const auto & world_frame_jacobian = hammer_jac_->jacobian(robot().mb(), robot().mbc());
+    Eigen::MatrixXd J_(6, robot().mb().nrDof());
+    hammer_jac_->fullJacobian(robot().mb(), world_frame_jacobian, J_);
 
-  Eigen::Matrix3d P_n_sub = (nail_normal_vector_world_frame * nail_normal_vector_world_frame.transpose()).normalized();
-  Eigen::MatrixXd linear_jacobian = J_.bottomRows(3);
+    const auto & world_frame_jacobian_dot = hammer_jac_->jacobianDot(robot().mb(), robot().mbc());
+    Eigen::MatrixXd J_d(6, robot().mb().nrDof());
+    hammer_jac_->fullJacobian(robot().mb(), world_frame_jacobian_dot, J_d);
 
-  P_n = Eigen::Matrix<double, 6, 6>::Zero();
-  P_n.block<3, 3>(3, 3) = P_n_sub;
-  qd_filter_.update(tvm::dot(robot().tvmRobot().q(), 1)->value());
-  const Eigen::VectorXd & q_d = qd_filter_.eval();
-  Eigen::VectorXd q_dd = tvm::dot(robot().tvmRobot().q(), 2)->value();
+    // Sensor frame jacobian
+    Eigen::MatrixXd J_Larm_sensor_ = Eigen::MatrixXd::Zero(6, robot().mb().nrDof());
+    if(sensor_jac_)
+    {
+      const auto & world_frame_jacobian_Larm_sensor = sensor_jac_->jacobian(robot().mb(), robot().mbc());
+      sensor_jac_->fullJacobian(robot().mb(), world_frame_jacobian_Larm_sensor, J_Larm_sensor_);
+    }
 
-  const auto & current_vel = robot().encoderVelocities();
-  qdm = Eigen::VectorXd::Zero(robot().mb().nrDof());
-  if(current_vel.size() >= 44 && qdm.size() >= 41)
-  {
-    qdm(6) = current_vel.at(6);   // LCY
-    qdm(7) = current_vel.at(7);   // LCR
-    qdm(8) = current_vel.at(8);   // LCP
-    qdm(9) = current_vel.at(9);   // LKP
-    qdm(10) = current_vel.at(10); // LAP
-    qdm(11) = current_vel.at(11); // LAR
-    qdm(12) = current_vel.at(0);  // RCY
-    qdm(13) = current_vel.at(1);  // RCR
-    qdm(14) = current_vel.at(2);  // RCP
-    qdm(15) = current_vel.at(3);  // RKP
-    qdm(16) = current_vel.at(4);  // RAP
-    qdm(17) = current_vel.at(5);  // RAR
-    qdm(18) = current_vel.at(12); // WP
-    qdm(19) = current_vel.at(13); // WR
-    qdm(20) = current_vel.at(14); // WY
-    qdm(21) = current_vel.at(15); // HY
-    qdm(22) = current_vel.at(16); // HP
-    qdm(23) = current_vel.at(35); // LSC
-    qdm(24) = current_vel.at(36); // LSP
-    qdm(25) = current_vel.at(37); // LSR
-    qdm(26) = current_vel.at(38); // LSY
-    qdm(27) = current_vel.at(39); // LEP
-    qdm(28) = current_vel.at(40); // LWRY
-    qdm(29) = current_vel.at(41); // LWRR
-    qdm(30) = current_vel.at(42); // LWRP
-    qdm(31) = current_vel.at(43); // LHDY
-    qdm(32) = current_vel.at(17); // RSC
-    qdm(33) = current_vel.at(18); // RSP
-    qdm(34) = current_vel.at(19); // RSR
-    qdm(35) = current_vel.at(20); // RSY
-    qdm(36) = current_vel.at(21); // REP
-    qdm(37) = current_vel.at(22); // RWRY
-    qdm(38) = current_vel.at(23); // RWRR
-    qdm(39) = current_vel.at(24); // RWRP
-    qdm(40) = current_vel.at(25); // RHDY
-  }
+    Eigen::Matrix3d P_n_sub = (nail_normal_vector_world_frame * nail_normal_vector_world_frame.transpose()).normalized();
+    Eigen::MatrixXd linear_jacobian = J_.bottomRows(3);
 
-  qdm_filter_.update(qdm);
-  const Eigen::VectorXd & qdm_filtered = qdm_filter_.eval();
+    P_n = Eigen::Matrix<double, 6, 6>::Zero();
+    P_n.block<3, 3>(3, 3) = P_n_sub;
+    qd_filter_.update(tvm::dot(robot().tvmRobot().q(), 1)->value());
+    const Eigen::VectorXd & q_d = qd_filter_.eval();
+    Eigen::VectorXd q_dd = tvm::dot(robot().tvmRobot().q(), 2)->value();
 
-  effective_mass = compute_effective_mass_with_mbc(robot().mbc(), *this, nail_normal_vector_world_frame);
-  effective_mass_d = compute_effective_mass_d_with_mbc(robot().mbc(), *this, nail_normal_vector_world_frame, effective_mass);
-  double dt_param = params_.impulse.delta_t > 0.0 ? params_.impulse.delta_t : 0.001;
-  double c_res_param = params_.impulse.c_res;
+    const auto & current_vel = robot().encoderVelocities();
+    qdm = Eigen::VectorXd::Zero(robot().mb().nrDof());
+    if(current_vel.size() >= 44 && qdm.size() >= 41)
+    {
+      qdm(6) = current_vel.at(6);   // LCY
+      qdm(7) = current_vel.at(7);   // LCR
+      qdm(8) = current_vel.at(8);   // LCP
+      qdm(9) = current_vel.at(9);   // LKP
+      qdm(10) = current_vel.at(10); // LAP
+      qdm(11) = current_vel.at(11); // LAR
+      qdm(12) = current_vel.at(0);  // RCY
+      qdm(13) = current_vel.at(1);  // RCR
+      qdm(14) = current_vel.at(2);  // RCP
+      qdm(15) = current_vel.at(3);  // RKP
+      qdm(16) = current_vel.at(4);  // RAP
+      qdm(17) = current_vel.at(5);  // RAR
+      qdm(18) = current_vel.at(12); // WP
+      qdm(19) = current_vel.at(13); // WR
+      qdm(20) = current_vel.at(14); // WY
+      qdm(21) = current_vel.at(15); // HY
+      qdm(22) = current_vel.at(16); // HP
+      qdm(23) = current_vel.at(35); // LSC
+      qdm(24) = current_vel.at(36); // LSP
+      qdm(25) = current_vel.at(37); // LSR
+      qdm(26) = current_vel.at(38); // LSY
+      qdm(27) = current_vel.at(39); // LEP
+      qdm(28) = current_vel.at(40); // LWRY
+      qdm(29) = current_vel.at(41); // LWRR
+      qdm(30) = current_vel.at(42); // LWRP
+      qdm(31) = current_vel.at(43); // LHDY
+      qdm(32) = current_vel.at(17); // RSC
+      qdm(33) = current_vel.at(18); // RSP
+      qdm(34) = current_vel.at(19); // RSR
+      qdm(35) = current_vel.at(20); // RSY
+      qdm(36) = current_vel.at(21); // REP
+      qdm(37) = current_vel.at(22); // RWRY
+      qdm(38) = current_vel.at(23); // RWRR
+      qdm(39) = current_vel.at(24); // RWRP
+      qdm(40) = current_vel.at(25); // RHDY
+    }
 
-  tau_imp_true_speed = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
+    qdm_filter_.update(qdm);
+    const Eigen::VectorXd & qdm_filtered = qdm_filter_.eval();
 
-  if(realRobot().hasForceSensor("LeftHandForceSensor"))
-  {
-    Eigen::Matrix3d R = Eigen::AngleAxisd(-M_PI / 4.0, Eigen::Vector3d::UnitX()).toRotationMatrix();
-    tau_imp_true_force = J_Larm_sensor_.bottomRows(3).transpose() * P_n_sub * (R * realRobot().forceSensor("LeftHandForceSensor").force());
-  }
+    effective_mass = compute_effective_mass_with_mbc(robot().mbc(), *this, nail_normal_vector_world_frame);
+    effective_mass_d = compute_effective_mass_d_with_mbc(robot().mbc(), *this, nail_normal_vector_world_frame, effective_mass);
+    double dt_param = params_.impulse.delta_t > 0.0 ? params_.impulse.delta_t : 0.001;
+    double c_res_param = params_.impulse.c_res;
 
-  // Floating base DOFs (0..5) are unactuated and do not contribute to joint impulsive torques
-  Eigen::VectorXd q_d_arm = q_d;
-  q_d_arm.head<6>().setZero();
-  Eigen::VectorXd q_dd_arm = q_dd;
-  q_dd_arm.head<6>().setZero();
+    tau_imp_true_speed = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
 
-  tau_imp = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * q_d_arm;
-  tau_imp_act = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
+    if(realRobot().hasForceSensor("LeftHandForceSensor"))
+    {
+      Eigen::Matrix3d R = Eigen::AngleAxisd(-M_PI / 4.0, Eigen::Vector3d::UnitX()).toRotationMatrix();
+      tau_imp_true_force = J_Larm_sensor_.bottomRows(3).transpose() * P_n_sub * (R * realRobot().forceSensor("LeftHandForceSensor").force());
+    }
 
-  Eigen::VectorXd raw_tau_imp_derivate_qp = -(c_res_param + 1.0) / dt_param * ((J_d.transpose() * effective_mass * P_n * J_
-      + J_.transpose() * effective_mass_d * P_n * J_
-      + J_.transpose() * effective_mass * P_n * J_d) * q_d_arm
-      + (J_.transpose() * effective_mass * P_n * J_) * q_dd_arm);
-  tau_imp_derivate_qp_filter_.update(raw_tau_imp_derivate_qp);
-  tau_imp_derivate_qp = tau_imp_derivate_qp_filter_.eval();
-  tau_imp_derivate = tau_imp_derivate_qp;
+    // Floating base DOFs (0..5) are unactuated and do not contribute to joint impulsive torques
+    Eigen::VectorXd q_d_arm = q_d;
+    q_d_arm.head<6>().setZero();
+    Eigen::VectorXd q_dd_arm = q_dd;
+    q_dd_arm.head<6>().setZero();
 
-  Eigen::VectorXd qdm_d = (qdm_filtered - qd_previous) / solver().dt();
-  Eigen::VectorXd raw_tau_imp_derivate_act = -(c_res_param + 1.0) / dt_param * ((J_d.transpose() * effective_mass * P_n * J_
-      + J_.transpose() * effective_mass_d * P_n * J_
-      + J_.transpose() * effective_mass * P_n * J_d) * qdm_filtered
-      + (J_.transpose() * effective_mass * P_n * J_) * qdm_d);
-  tau_imp_derivate_act_filter_.update(raw_tau_imp_derivate_act);
-  tau_imp_derivate_act = tau_imp_derivate_act_filter_.eval();
+    tau_imp = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * q_d_arm;
+    tau_imp_act = (-1.0 * (c_res_param + 1.0) / dt_param) * J_.transpose() * effective_mass * P_n * J_ * qdm_filtered;
 
-  Eigen::VectorXd raw_tau_imp_derivate_num = (tau_imp_act - tau_imp_previous) / solver().dt();
-  tau_imp_derivate_num_filter_.update(raw_tau_imp_derivate_num);
-  tau_imp_derivate_num = tau_imp_derivate_num_filter_.eval();
-  tau_imp_previous = tau_imp_act;
+    Eigen::VectorXd raw_tau_imp_derivate_qp = -(c_res_param + 1.0) / dt_param * ((J_d.transpose() * effective_mass * P_n * J_
+        + J_.transpose() * effective_mass_d * P_n * J_
+        + J_.transpose() * effective_mass * P_n * J_d) * q_d_arm
+        + (J_.transpose() * effective_mass * P_n * J_) * q_dd_arm);
+    tau_imp_derivate_qp_filter_.update(raw_tau_imp_derivate_qp);
+    tau_imp_derivate_qp = tau_imp_derivate_qp_filter_.eval();
+    tau_imp_derivate = tau_imp_derivate_qp;
 
-  end_effector_velocity = linear_jacobian * q_d;
+    Eigen::VectorXd qdm_d = (qdm_filtered - qd_previous) / solver().dt();
+    Eigen::VectorXd raw_tau_imp_derivate_act = -(c_res_param + 1.0) / dt_param * ((J_d.transpose() * effective_mass * P_n * J_
+        + J_.transpose() * effective_mass_d * P_n * J_
+        + J_.transpose() * effective_mass * P_n * J_d) * qdm_filtered
+        + (J_.transpose() * effective_mass * P_n * J_) * qdm_d);
+    tau_imp_derivate_act_filter_.update(raw_tau_imp_derivate_act);
+    tau_imp_derivate_act = tau_imp_derivate_act_filter_.eval();
 
-  if(impulseConstraint && impulsive_constraint_flag && impulseConstraint->EffectiveLambda().size() == robot().mb().nrDof())
-  {
-    tau_imp = impulseConstraint->TorquePrediction();
-    tau_imp_derivate_low_limit = impulseConstraint->RightSideLower();
-    tau_imp_derivate_high_limit = impulseConstraint->RightSideUpper();
-    tau_imp_derivate_qp = impulseConstraint->DerivativeQP();
+    Eigen::VectorXd raw_tau_imp_derivate_num = (tau_imp_act - tau_imp_previous) / solver().dt();
+    tau_imp_derivate_num_filter_.update(raw_tau_imp_derivate_num);
+    tau_imp_derivate_num = tau_imp_derivate_num_filter_.eval();
+    tau_imp_previous = tau_imp_act;
+
+    end_effector_velocity = linear_jacobian * q_d;
+
+    if(impulseConstraint && impulsive_constraint_flag && impulseConstraint->EffectiveLambda().size() == robot().mb().nrDof())
+    {
+      tau_imp = impulseConstraint->TorquePrediction();
+      tau_imp_derivate_low_limit = impulseConstraint->RightSideLower();
+      tau_imp_derivate_high_limit = impulseConstraint->RightSideUpper();
+      tau_imp_derivate_qp = impulseConstraint->DerivativeQP();
+    }
+    else
+    {
+      tau_imp_derivate_low_limit.setConstant(std::numeric_limits<double>::quiet_NaN());
+      tau_imp_derivate_high_limit.setConstant(std::numeric_limits<double>::quiet_NaN());
+    }
+    tau_imp_derivate = tau_imp_derivate_qp;
+    qd_previous = qdm_filtered;
   }
   else
   {
-    tau_imp_derivate_low_limit.setConstant(std::numeric_limits<double>::quiet_NaN());
-    tau_imp_derivate_high_limit.setConstant(std::numeric_limits<double>::quiet_NaN());
+    end_effector_velocity = hammer_tip_actual_velocity_vector;
   }
-  tau_imp_derivate = tau_imp_derivate_qp;
 
   if(ee_jog_enabled_)
   {
     update_ee_jog_interpolation(solver().dt());
   }
 
-  qd_previous = qdm_filtered;
   total_time_elapsed += solver().dt();
   plot_timer_ += solver().dt();
   if(plot_timer_ >= params_.plot_dt)
