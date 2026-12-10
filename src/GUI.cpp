@@ -213,9 +213,10 @@ void HammeringTask_Torque::addToGUI()
       mc_rtc::log::info("[GUI] EE Tracker target reset to current hammer pose.");
     }),
     mc_rtc::gui::Button("Set Hitting Target [X, Y, Z] from Current Hammer Pose", [this]() {
-      Eigen::Vector3d pos = this->realRobot().frame(params_.hammer_head_frame).position().translation();
+      // Save robot() (commanded frame) so open-loop BSpline reproduces the exact physical nail pose including sag offset
+      Eigen::Vector3d pos = this->robot().frame(params_.hammer_head_frame).position().translation();
       params_.trajectory.nail_target_position = pos;
-      mc_rtc::log::success("[GUI] Updated Hitting Target [X, Y, Z] from current hammer head: [{:.4f}, {:.4f}, {:.4f}]",
+      mc_rtc::log::success("[GUI] Updated Hitting Target [X, Y, Z] from current commanded hammer pose: [{:.4f}, {:.4f}, {:.4f}]",
                            pos.x(), pos.y(), pos.z());
     }),
     mc_rtc::gui::Button("Move to Retract / Ready Spot Above Nail", [this]() {

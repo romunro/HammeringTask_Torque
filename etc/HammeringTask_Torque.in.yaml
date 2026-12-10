@@ -83,15 +83,15 @@ global_controller_params:
     max_arm_motor_current: 30.0
   peak_torque_cbf:
     enable: true
-    gamma: 25.0
+    gamma: 5.0
     torque_limit_multiplier: 0.8
-    update_frequency: 100.0
+    update_frequency: 50.0
   hitting_constraint_paramater:
     c_res: 1
     delta_t: 0.050
     lambda_high: 450
     lambda_low: 350
-    impulsive_tau_limit_multiplier: 1
+    impulsive_tau_limit_multiplier: 0.8
     damping:
     - 0.1
     - 0.01
@@ -121,7 +121,7 @@ global_controller_params:
       final_velocity:
       - 0
       - 0
-      - -1.0
+      - -0.5
       init_velocity:
       - 0
       - 0
