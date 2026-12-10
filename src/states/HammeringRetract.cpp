@@ -221,8 +221,10 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
                          ctl.retract_impact_point.z());
   Eigen::Vector3d get_away_target = anchor + ctl.params_.retract.retract_offset;
 
-  // Maintain strike orientation smoothly so the retract spot is strike-ready for the next hit
-  sva::PTransformd target_transform(ctl.strike_orientation(), get_away_target);
+  // Maintain the swing's strike orientation smoothly so the hammer keeps pointing out (not sideways)
+  const Eigen::Matrix3d retract_rot =
+      ctl.has_last_swing_orientation_ ? ctl.last_swing_strike_orientation_ : ctl.strike_orientation();
+  sva::PTransformd target_transform(retract_rot, get_away_target);
 
   double target_k = ctl.params_.retract.transform_task_stiffness;
   double target_d = (ctl.params_.retract.transform_task_damping > 0.0)

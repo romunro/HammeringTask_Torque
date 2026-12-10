@@ -50,7 +50,30 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   };
   std::vector<std::pair<double, Eigen::Matrix3d>> oriWp = {};
 
-  sva::PTransformd target(ctl.strike_orientation(), end_point_);
+  // Compute consistent swing strike orientation from current horizontal pointing direction
+  // (keeps hammer pointing out along its pre-swing heading without hardcoding a 90 deg roll)
+  const Eigen::Vector3d n_world = ctl.nail_normal_vector_world_frame.normalized();
+  const Eigen::Matrix3d R_curr = ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation();
+  Eigen::Vector3d y_out_world = R_curr.transpose() * ctl.secondary_axis_in_hammerhead_frame;
+  y_out_world -= y_out_world.dot(n_world) * n_world;
+  if(y_out_world.norm() > 1e-3)
+  {
+    y_out_world.normalize();
+  }
+  else
+  {
+    y_out_world = (ctl.strike_orientation().transpose() * ctl.secondary_axis_in_hammerhead_frame).normalized();
+  }
+  const Eigen::Vector3d x_down_world = -n_world;
+  const Eigen::Vector3d z_side_world = x_down_world.cross(y_out_world).normalized();
+  Eigen::Matrix3d swing_strike_rot;
+  swing_strike_rot.row(0) = x_down_world.transpose();
+  swing_strike_rot.row(1) = y_out_world.transpose();
+  swing_strike_rot.row(2) = z_side_world.transpose();
+  ctl.last_swing_strike_orientation_ = swing_strike_rot;
+  ctl.has_last_swing_orientation_ = true;
+
+  sva::PTransformd target(swing_strike_rot, end_point_);
 
   mc_rtc::log::info(
       "[HammeringSwing] Hit {}/{}: BSpline start=[{:.4f}, {:.4f}, {:.4f}] -> target=[{:.4f}, {:.4f}, {:.4f}], "
@@ -110,7 +133,8 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     posture->jointGains(ctl.solver(), jgs);
   }
 
-  // 3. Vector orientation task to align hammer head normal
+  // 3. Vector orientation tasks:
+  //    (a) Primary: align hammer striking face normal (+X_body) with -nail_normal (-Z_world)
   vector_orientation_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
       ctl.robot().frame(ctl.params_.hammer_head_frame),
       ctl.normal_vector_to_align_in_hammerhead_frame);
@@ -119,6 +143,21 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   vector_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
   vector_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(vector_orientation_task_);
+
+  //    (b) Secondary: keep hammer pointing-out axis (+Y_body) aligned with pre-swing horizontal heading
+  //        so the hammer cannot twist sideways around the striking axis during the swing
+  secondary_orientation_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
+      ctl.robot().frame(ctl.params_.hammer_head_frame),
+      ctl.secondary_axis_in_hammerhead_frame);
+  secondary_orientation_task_->name("HammerSecondaryAxisOrientation");
+  secondary_orientation_task_->targetVector(y_out_world);
+  secondary_orientation_task_->weight(0.5 * ctl.params_.vector_orientation.weight);
+  secondary_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
+  secondary_orientation_task_->damping(ctl.params_.vector_orientation.damping);
+  ctl.solver().addTask(secondary_orientation_task_);
+  mc_rtc::log::info(
+      "[HammeringSwing] Secondary axis orientation target (pointing out): [{:.3f}, {:.3f}, {:.3f}]",
+      y_out_world.x(), y_out_world.y(), y_out_world.z());
 
   // 4. Impulse / Peak torque CBF constraint instantiation
   if(ctl.params_.peak_torque.enable)
@@ -548,6 +587,11 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   {
     ctl.solver().removeTask(vector_orientation_task_);
     vector_orientation_task_.reset();
+  }
+  if(secondary_orientation_task_)
+  {
+    ctl.solver().removeTask(secondary_orientation_task_);
+    secondary_orientation_task_.reset();
   }
   ctl.bspline_active_ = false;
   ctl.trajectories_executed++;

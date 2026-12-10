@@ -88,8 +88,11 @@ public:
 
   // Frame alignments
   const Eigen::Vector3d normal_vector_to_align_in_hammerhead_frame = {1, 0, 0};
+  const Eigen::Vector3d secondary_axis_in_hammerhead_frame = {0, 1, 0};
   const Eigen::Vector3d normal_vector_nail_frame = {0, 0, 1};
   Eigen::Matrix3d nail_rot = Eigen::Matrix3d::Identity();
+  Eigen::Matrix3d last_swing_strike_orientation_ = Eigen::Matrix3d::Identity();
+  bool has_last_swing_orientation_ = false;
   Eigen::Vector3d nail_normal_vector_world_frame = {0, 0, 0};
   Eigen::Matrix6d P_n = Eigen::Matrix6d::Zero();
   double retract_active_stiffness = 0.0;

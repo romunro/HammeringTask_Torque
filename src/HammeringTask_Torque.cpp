@@ -608,7 +608,9 @@ Eigen::Matrix3d HammeringTask_Torque::strike_orientation() const
   {
     n_rot = robot(params_.nail_robot_name).frame(params_.nail_frame).position().rotation();
   }
-  return sva::RotX(M_PI) * sva::RotY(M_PI / 2.0) * n_rot;
+  // Roll = +90 deg, Pitch = +90 deg: hammer striking face (+X_body) points down (-Z_world)
+  // and hammer pointing axis (+Y_body) points forward (+X_world, away from the robot).
+  return sva::RotX(M_PI / 2.0) * sva::RotY(M_PI / 2.0) * n_rot;
 }
 
 void HammeringTask_Torque::enable_ee_jog(bool enable)

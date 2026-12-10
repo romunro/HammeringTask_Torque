@@ -195,7 +195,11 @@ void HammeringTask_Torque::addToGUI()
       if(!ee_jog_enabled_) enable_ee_jog(true);
       if(!ee_jog_enabled_) return;
       ee_jog_target_pose_.rotation() = strike_orientation();
-      mc_rtc::log::info("[GUI] Aligning hammer head smoothly to vertical strike orientation.");
+      ee_jog_target_pose_.translation().x() = 0.5;
+      ee_jog_target_pose_.translation().y() = 0.6;
+      mc_rtc::log::info(
+          "[GUI] Aligning hammer head smoothly to vertical strike orientation (roll=90 deg) at [x=0.50, y=0.60, z={:.3f}].",
+          ee_jog_target_pose_.translation().z());
     }),
     mc_rtc::gui::Button("Reset Tracker Target to Current Pose", [this]() {
       ee_jog_target_pose_ = robot().frame(params_.hammer_head_frame).position();

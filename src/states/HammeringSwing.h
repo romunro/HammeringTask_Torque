@@ -18,6 +18,7 @@ struct HammeringSwing : mc_control::fsm::State
 private:
   std::shared_ptr<mc_tasks::BSplineTrajectoryTask> bspline_task_;
   std::shared_ptr<mc_tasks::VectorOrientationTask> vector_orientation_task_;
+  std::shared_ptr<mc_tasks::VectorOrientationTask> secondary_orientation_task_;
 
   ndcurves::curve_constraints<Eigen::Vector3d> curve_constraints_;
   Eigen::Vector3d nail_point_ = Eigen::Vector3d::Zero();
