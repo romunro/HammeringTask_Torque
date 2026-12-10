@@ -172,7 +172,11 @@ bool HammeringTask_Torque::run()
     }
     bertec_verified_ = true;
   }
-  if(bertec_connected_ && datastore().has("BertecForceSensor::wrench"))
+  if(bertec_connected_ && datastore().has("BertecForceSensor::peak_wrench"))
+  {
+    bertec_wrench_ = datastore().get<sva::ForceVecd>("BertecForceSensor::peak_wrench");
+  }
+  else if(bertec_connected_ && datastore().has("BertecForceSensor::wrench"))
   {
     bertec_wrench_ = datastore().get<sva::ForceVecd>("BertecForceSensor::wrench");
   }
