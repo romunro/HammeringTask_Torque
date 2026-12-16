@@ -99,6 +99,10 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer/alignment_est_err_xy", this, [this]() { return last_alignment_est_.estimated_error_xy_world; });
   logger().addLogEntry("Hammer/alignment_head_moment_impulse", this, [this]() { return last_alignment_est_.J_m_head; });
   logger().addLogEntry("Hammer/alignment_tangential_ratio", this, [this]() { return last_alignment_est_.tangential_force_ratio; });
+  logger().addLogEntry("Hammer/alignment_lambda_xz_over_zz", this, [this]() { return last_alignment_est_.lambda_xz_over_zz; });
+  logger().addLogEntry("Hammer/alignment_lambda_yz_over_zz", this, [this]() { return last_alignment_est_.lambda_yz_over_zz; });
+  logger().addLogEntry("Hammer/alignment_J_f_xy_inertia_pred", this, [this]() { return last_alignment_est_.J_f_xy_inertia_pred; });
+  logger().addLogEntry("Hammer/alignment_J_f_xy_residual", this, [this]() { return last_alignment_est_.J_f_xy_residual; });
   logger().addLogEntry("Hammer/alignment_converged", this, [this]() { return last_alignment_update_.converged ? 1 : 0; });
   logger().addLogEntry("Hammer/alignment_sensor_source", this, [this]() { return last_alignment_est_.contact_source; });
   logger().addLogEntry("Hammer/alignment_sim_true_err_xy", this, [this]() {

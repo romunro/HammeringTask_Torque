@@ -552,6 +552,155 @@ void test_T4_5_rollback_and_safety_fence()
 }
 
 // ============================================================================
+// T4.6: Operational-Space Inertia Decoupling (Lambda_eff)
+// ============================================================================
+
+void test_T4_6_inertia_decoupling()
+{
+  std::cout << "\n=== T4.6: Inertia Decoupling (Lambda_eff) ===\n";
+
+  // World-to-head rotation where +X_H points along -Z_W (striking normal)
+  Eigen::Matrix3d R_HW;
+  R_HW << 0.0, 0.0, -1.0,
+          0.0, 1.0,  0.0,
+          1.0, 0.0,  0.0;
+  sva::PTransformd X_W_head(R_HW, Eigen::Vector3d(0.6, 0.4, 0.9));
+  sva::PTransformd X_W_lh = X_W_head;
+  sva::PTransformd X_W_nail(Eigen::Matrix3d::Identity(), Eigen::Vector3d(0.6, 0.4, 0.9));
+
+  // Realistic coupled operational-space inertia Lambda_eff (Lambda_xz / Lambda_zz = -0.68, Lambda_yz / Lambda_zz = +0.18)
+  Eigen::Matrix3d Lam;
+  Lam << 10.0,  0.5, -6.8,
+          0.5, 12.0,  1.8,
+         -6.8,  1.8, 10.0;
+
+  // (a) Dead-on hit (v_xy = 0) with strong Lambda_xz, Lambda_yz coupling:
+  // On-nail impulse J_nail = (+3.40, -0.90, -5.00) N*s -> raw ratio = 0.703, residual should be ~0
+  {
+    ImpactWrenchAnalyzer analyzer;
+    AlignmentConfig cfg;
+    cfg.sensor_mode = "nail_only";
+    cfg.impulse_window_ms = 40.0;
+    cfg.lh_contact_threshold = 15.0;
+    cfg.bertec_contact_threshold = 10.0;
+
+    for (int i = 0; i < 40; ++i)
+    {
+      WrenchSample s;
+      s.t = i * 0.005;
+      s.nail_sensor_valid = true;
+      s.X_W_head = X_W_head;
+      s.X_W_lh_sensor = X_W_lh;
+      s.X_W_nail_sensor = X_W_nail;
+      if (i >= 20 && i < 24) // 20 ms pulse -> trapezoidal integral = 4 * 0.005 * F
+      {
+        s.nail_wrench = sva::ForceVecd(Eigen::Vector3d::Zero(), Eigen::Vector3d(170.0, -45.0, -250.0));
+      }
+      analyzer.push(s);
+    }
+    auto est = analyzer.compute(cfg, Lam, Eigen::Vector2d::Zero());
+    assert(est.contact_detected);
+    assert(est.contact_source == "nail");
+    assert(std::abs(est.lambda_xz_over_zz - (-0.68)) < 1e-6);
+    assert(std::abs(est.lambda_yz_over_zz - 0.18) < 1e-6);
+    assert(est.J_f_xy_residual.norm() < 1e-2);
+    assert(est.tangential_force_ratio < 0.05);
+  }
+
+  // (b) Sign consistency for nonzero v_xy^- in both on-nail and on-hammer (lh_only) modes
+  {
+    const Eigen::Vector2d v_pre(0.10, -0.05);
+    const double Lzz = Lam(2, 2);
+    const Eigen::Vector2d L_xz(Lam(0, 2), Lam(1, 2));
+    const Eigen::Matrix2d S = Lam.topLeftCorner<2, 2>() - (L_xz * L_xz.transpose()) / Lzz;
+
+    // On-nail: J_nail_z = -5.0 -> J_hat_nail = (L_xz/Lzz)*(-5.0) - S*(-v_pre)
+    const Eigen::Vector2d J_nail_xy = (L_xz / Lzz) * (-5.0) - S * (-v_pre);
+    ImpactWrenchAnalyzer analyzer_nail;
+    AlignmentConfig cfg_nail;
+    cfg_nail.sensor_mode = "nail_only";
+    cfg_nail.impulse_window_ms = 40.0;
+    cfg_nail.lh_contact_threshold = 15.0;
+    cfg_nail.bertec_contact_threshold = 10.0;
+    for (int i = 0; i < 40; ++i)
+    {
+      WrenchSample s;
+      s.t = i * 0.005;
+      s.nail_sensor_valid = true;
+      s.X_W_head = X_W_head;
+      s.X_W_lh_sensor = X_W_lh;
+      s.X_W_nail_sensor = X_W_nail;
+      if (i >= 20 && i < 24)
+      {
+        s.nail_wrench = sva::ForceVecd(Eigen::Vector3d::Zero(),
+                                       Eigen::Vector3d(J_nail_xy.x() / 0.02, J_nail_xy.y() / 0.02, -5.0 / 0.02));
+      }
+      analyzer_nail.push(s);
+    }
+    auto est_nail = analyzer_nail.compute(cfg_nail, Lam, v_pre);
+    assert(est_nail.J_f_xy_residual.norm() < 1e-2);
+
+    // On-hammer (lh_only): J_H_W = -J_nail -> J_H_z = +5.0 -> J_hat_H = (L_xz/Lzz)*(+5.0) + S*(-v_pre)
+    const Eigen::Vector2d J_H_xy = (L_xz / Lzz) * (5.0) + S * (-v_pre);
+    const Eigen::Vector3d J_H_W(J_H_xy.x(), J_H_xy.y(), 5.0);
+    const Eigen::Vector3d F_H_local = R_HW * (J_H_W / 0.02);
+    ImpactWrenchAnalyzer analyzer_lh;
+    AlignmentConfig cfg_lh;
+    cfg_lh.sensor_mode = "lh_only";
+    cfg_lh.impulse_window_ms = 40.0;
+    cfg_lh.lh_contact_threshold = 15.0;
+    cfg_lh.bertec_contact_threshold = 10.0;
+    for (int i = 0; i < 40; ++i)
+    {
+      WrenchSample s;
+      s.t = i * 0.005;
+      s.X_W_head = X_W_head;
+      s.X_W_lh_sensor = X_W_lh;
+      s.X_W_nail_sensor = X_W_nail;
+      if (i >= 20 && i < 24)
+      {
+        s.lh_wrench = sva::ForceVecd(Eigen::Vector3d::Zero(), F_H_local);
+      }
+      analyzer_lh.push(s);
+    }
+    auto est_lh = analyzer_lh.compute(cfg_lh, Lam, v_pre);
+    assert(est_lh.contact_source == "lh");
+    assert(est_lh.J_f_xy_residual.norm() < 1e-2);
+  }
+
+  // (c) Singularity guard when Lambda_zz <= 1e-3: no NaN/Inf, clean fallback to raw ratio
+  {
+    ImpactWrenchAnalyzer analyzer;
+    AlignmentConfig cfg;
+    cfg.sensor_mode = "nail_only";
+    cfg.impulse_window_ms = 40.0;
+    cfg.bertec_contact_threshold = 10.0;
+    for (int i = 0; i < 40; ++i)
+    {
+      WrenchSample s;
+      s.t = i * 0.005;
+      s.nail_sensor_valid = true;
+      s.X_W_head = X_W_head;
+      s.X_W_lh_sensor = X_W_lh;
+      s.X_W_nail_sensor = X_W_nail;
+      if (i >= 20 && i < 24)
+      {
+        s.nail_wrench = sva::ForceVecd(Eigen::Vector3d::Zero(), Eigen::Vector3d(170.0, -45.0, -250.0));
+      }
+      analyzer.push(s);
+    }
+    Eigen::Matrix3d Lam_singular = Eigen::Matrix3d::Identity() * 1e-4;
+    auto est = analyzer.compute(cfg, Lam_singular, Eigen::Vector2d::Zero());
+    assert(std::isfinite(est.tangential_force_ratio));
+    assert(est.tangential_force_ratio > 0.6); // raw fallback
+    assert(est.lambda_xz_over_zz == 0.0);
+    assert(est.J_f_xy_residual.norm() == 0.0);
+  }
+
+  std::cout << "T4.6 Result: PASS\n";
+}
+
+// ============================================================================
 // Main
 // ============================================================================
 
@@ -568,6 +717,7 @@ int main()
     test_T4_3_closed_loop_convergence();
     test_T4_4_rt_timing();
     test_T4_5_rollback_and_safety_fence();
+    test_T4_6_inertia_decoupling();
 
     std::cout << "\n========================================\n";
     std::cout << "ALL TESTS PASSED\n";

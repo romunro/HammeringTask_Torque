@@ -86,7 +86,8 @@ bool HammeringAlignMeasure::run(mc_control::fsm::Controller & ctl_)
     }
 
     const auto cfg = ctl.build_alignment_config();
-    ctl.last_alignment_est_ = ctl.wrench_analyzer_.compute(cfg);
+    ctl.last_alignment_est_ =
+        ctl.wrench_analyzer_.compute(cfg, ctl.pre_impact_lambda_eff_, ctl.pre_impact_tip_vel_xy_);
     ctl.last_alignment_update_ = ctl.alignment_updater_.update(ctl.last_alignment_est_, cfg);
 
     // Apply XY correction and valid Z update

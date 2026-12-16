@@ -87,7 +87,9 @@ public:
    * @param cfg Alignment configuration parameters
    * @return AlignmentEstimate with contact detection, impulses, and XY error estimate
    */
-  AlignmentEstimate compute(const AlignmentConfig &cfg) const;
+  AlignmentEstimate compute(const AlignmentConfig &cfg,
+                            const Eigen::Matrix3d &lambda_eff = Eigen::Matrix3d::Zero(),
+                            const Eigen::Vector2d &pre_impact_vel_xy = Eigen::Vector2d::Zero()) const;
 
 private:
   /**

@@ -282,7 +282,9 @@ Eigen::Vector2d ImpactWrenchAnalyzer::computeNailErrorXY(const Eigen::Vector3d &
   return -cop_local_world.head<2>();
 }
 
-AlignmentEstimate ImpactWrenchAnalyzer::compute(const AlignmentConfig &cfg) const
+AlignmentEstimate ImpactWrenchAnalyzer::compute(const AlignmentConfig &cfg,
+                                                const Eigen::Matrix3d &lambda_eff,
+                                                const Eigen::Vector2d &pre_impact_vel_xy) const
 {
   AlignmentEstimate estimate;
 
@@ -332,7 +334,7 @@ AlignmentEstimate ImpactWrenchAnalyzer::compute(const AlignmentConfig &cfg) cons
     const double sin_tilt = n_head_xy.norm();
     if (sin_tilt > 1e-6)
     {
-      constexpr double kNailRadius = 0.007;
+      constexpr double kNailRadius = 0.001075;  // 2.15 mm diameter nail head
       constexpr double kTiltSatRad = 0.015;
       const Eigen::Vector2d tilt_cop_bias =
           (-kNailRadius * std::tanh(sin_tilt / kTiltSatRad)) * (n_head_xy / sin_tilt);
@@ -368,23 +370,43 @@ AlignmentEstimate ImpactWrenchAnalyzer::compute(const AlignmentConfig &cfg) cons
     return estimate;
   }
 
-  // Step 6: Compute tangential-to-normal impulse ratio
-  // Striking normal is +X_H, tangent plane is (Y_H, Z_H)
-  if (estimate.contact_source == "nail" && std::abs(J_f_nail.z()) > min_force_threshold)
+  // Step 6: Compute tangential-to-normal impulse ratio (posture-decoupled when Lambda_eff is valid)
+  const bool is_on_nail = (estimate.contact_source == "nail");
+  const Eigen::Vector3d J_f_world = is_on_nail
+                                        ? (X_W_nail_sensor_at_onset_.rotation().transpose() * J_f_nail)
+                                        : (X_W_head_at_onset_.rotation().transpose() * J_f_head);
+  if (lambda_eff(2, 2) > 1e-3 && std::abs(J_f_world.z()) > min_force_threshold)
   {
-    estimate.tangential_force_ratio = Eigen::Vector2d(J_f_nail.x(), J_f_nail.y()).norm() / std::abs(J_f_nail.z());
+    const double Lzz = lambda_eff(2, 2);
+    const Eigen::Vector2d L_xz(lambda_eff(0, 2), lambda_eff(1, 2));
+    estimate.lambda_xz_over_zz = L_xz.x() / Lzz;
+    estimate.lambda_yz_over_zz = L_xz.y() / Lzz;
+    const Eigen::Matrix2d S = lambda_eff.topLeftCorner<2, 2>() - (L_xz * L_xz.transpose()) / Lzz;
+    const double sgn = is_on_nail ? -1.0 : 1.0;
+    const Eigen::Vector2d J_hat = (L_xz / Lzz) * J_f_world.z() + sgn * (S * (-pre_impact_vel_xy));
+    estimate.J_f_xy_inertia_pred = J_hat;
+    estimate.J_f_xy_residual = J_f_world.head<2>() - J_hat;
+    estimate.tangential_force_ratio = estimate.J_f_xy_residual.norm() / std::abs(J_f_world.z());
   }
   else
   {
-    double J_f_x_abs = std::abs(J_f_head.x());
-    if (J_f_x_abs > min_force_threshold)
+    // Fallback to raw tangential ratio when Lambda_eff is unavailable or singular
+    if (is_on_nail && std::abs(J_f_nail.z()) > min_force_threshold)
     {
-      Eigen::Vector2d J_f_tangent(J_f_head.y(), J_f_head.z());
-      estimate.tangential_force_ratio = J_f_tangent.norm() / J_f_x_abs;
+      estimate.tangential_force_ratio = Eigen::Vector2d(J_f_nail.x(), J_f_nail.y()).norm() / std::abs(J_f_nail.z());
     }
     else
     {
-      estimate.tangential_force_ratio = 0.0;
+      double J_f_x_abs = std::abs(J_f_head.x());
+      if (J_f_x_abs > min_force_threshold)
+      {
+        Eigen::Vector2d J_f_tangent(J_f_head.y(), J_f_head.z());
+        estimate.tangential_force_ratio = J_f_tangent.norm() / J_f_x_abs;
+      }
+      else
+      {
+        estimate.tangential_force_ratio = 0.0;
+      }
     }
   }
 

@@ -255,6 +255,7 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
   if(lh_contact || nail_contact || pos_contact || timeout)
   {
     ctl.pre_impact_tip_vel_xy_ = ctl.hammer_tip_actual_velocity_vector.head<2>();
+    ctl.pre_impact_lambda_eff_ = ctl.compute_hammer_lambda_eff(ctl.realRobot().mbc());
     ctl.impact_detected = (lh_contact || nail_contact || pos_contact);
     ctl.swing_exit_reason_ = nail_contact ? "ProbeNailSensor"
                                    : (lh_contact ? "ProbeLeftHandSensor"

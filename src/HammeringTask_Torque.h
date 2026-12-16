@@ -59,6 +59,7 @@ public:
                                            mc_control::fsm::Controller & ctl_,
                                            const Eigen::Vector3d & normal_vector,
                                            double effective_mass);
+  Eigen::Matrix3d compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc);
 
   // 6-DOF End-Effector Tracker (Nail Finding)
   void enable_ee_jog(bool enable);
@@ -240,6 +241,7 @@ public:
   int alignment_tap_index_ = 0;
   Eigen::Vector3d sim_true_nail_pos_ = Eigen::Vector3d::Zero();
   Eigen::Vector2d pre_impact_tip_vel_xy_ = Eigen::Vector2d::Zero();
+  Eigen::Matrix3d pre_impact_lambda_eff_ = Eigen::Matrix3d::Zero();
   hammer_alignment::AlignmentEstimate last_alignment_est_;
   hammer_alignment::AlignmentUpdateResult last_alignment_update_;
 

@@ -74,7 +74,11 @@ struct AlignmentEstimate
   Eigen::Vector3d J_m_nail = Eigen::Vector3d::Zero();     ///< Impulse moment at nail/Bertec [Nm*s]
   
   Eigen::Vector2d estimated_error_xy_world = Eigen::Vector2d::Zero(); ///< Nail - head in world XY [m]
-  double tangential_force_ratio = 0.0;                    ///< ||J_f_xy|| / |J_f_z|
+  double tangential_force_ratio = 0.0;                    ///< ||J_f_xy_res|| / |J_f_z| (or raw if Lambda unavailable)
+  double lambda_xz_over_zz = 0.0;                         ///< Posture inertia coupling ratio Lambda_xz / Lambda_zz
+  double lambda_yz_over_zz = 0.0;                         ///< Posture inertia coupling ratio Lambda_yz / Lambda_zz
+  Eigen::Vector2d J_f_xy_inertia_pred = Eigen::Vector2d::Zero(); ///< Predicted inertial XY impulse [N*s]
+  Eigen::Vector2d J_f_xy_residual = Eigen::Vector2d::Zero();     ///< Decoupled XY impulse residual [N*s]
   double detected_contact_z = 0.0;                        ///< Detected contact Z position [m]
   bool converged = false;                                 ///< Whether alignment has converged
 };

@@ -876,6 +876,74 @@ int HammeringTask_Torque::get_dof(const std::string & jname) const
   return 29; // default to LWRR
 }
 
+Eigen::Matrix3d HammeringTask_Torque::compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc)
+{
+  const auto & rob = robot();
+  const auto & mb = rob.mb();
+  const Eigen::Index N = mb.nrDof();
+
+  const auto & world_frame_jacobian = hammer_jac_->jacobian(mb, mbc);
+  Eigen::MatrixXd full_world_frame_jacobian(6, N);
+  hammer_jac_->fullJacobian(mb, world_frame_jacobian, full_world_frame_jacobian);
+  Eigen::MatrixXd Jv = full_world_frame_jacobian.bottomRows(3);
+
+  fd_->computeH(mb, mbc);
+  Eigen::MatrixXd M_eff = fd_->H();
+
+  // Add reflected rotor inertias J_m = Ir * kr^2 on actuated DOFs (fallback 0.05 if <= 0)
+  const int startParam = mb.joint(0).dof();
+  for(int jIdx = 0; jIdx < mb.nrJoints(); ++jIdx)
+  {
+    const auto & j = mb.joint(jIdx);
+    const int dofPos = mb.jointPosInDof(jIdx);
+    if(dofPos >= startParam && j.dof() > 0)
+    {
+      const double Ir = j.rotorInertia();
+      const double kr = j.gearRatio();
+      const double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
+      const double diag_val = (J_refl > 0.0) ? J_refl : 0.05;
+      for(int d = 0; d < j.dof(); ++d)
+      {
+        M_eff(dofPos + d, dofPos + d) += diag_val;
+      }
+    }
+  }
+
+  Eigen::MatrixXd M_eff_inv = M_eff.ldlt().solve(Eigen::MatrixXd::Identity(N, N));
+
+  // Project into LeftFoot / RightFoot 6D contact nullspace
+  std::vector<std::string> contact_surfaces;
+  for(const char * sname : {"LeftFoot", "RightFoot"})
+  {
+    if(rob.hasSurface(sname))
+    {
+      contact_surfaces.emplace_back(sname);
+    }
+  }
+  if(!contact_surfaces.empty())
+  {
+    Eigen::MatrixXd J_c = Eigen::MatrixXd::Zero(6 * static_cast<Eigen::Index>(contact_surfaces.size()), N);
+    for(size_t i = 0; i < contact_surfaces.size(); ++i)
+    {
+      const auto & surf = rob.surface(contact_surfaces[i]);
+      rbd::Jacobian c_jac(mb, surf.bodyName());
+      Eigen::MatrixXd J_full(6, N);
+      c_jac.fullJacobian(mb, c_jac.jacobian(mb, mbc), J_full);
+      J_c.middleRows(static_cast<Eigen::Index>(i) * 6, 6) = J_full;
+    }
+    Eigen::MatrixXd Jc_Minv = J_c * M_eff_inv;
+    Eigen::MatrixXd A = Jc_Minv * J_c.transpose();
+    M_eff_inv -= Jc_Minv.transpose() * A.ldlt().solve(Jc_Minv);
+  }
+
+  Eigen::Matrix3d G = Jv * M_eff_inv * Jv.transpose();
+  if(std::abs(G.determinant()) <= 1e-12)
+  {
+    return Eigen::Matrix3d::Zero();
+  }
+  return G.inverse();
+}
+
 double HammeringTask_Torque::compute_effective_mass_with_mbc(
   rbd::MultiBodyConfig mbc,
   mc_control::fsm::Controller & ctl_,
