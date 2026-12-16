@@ -8,6 +8,7 @@
 #include <mc_rtc/gui/Label.h>
 #include <mc_rtc/gui/Checkbox.h>
 #include <mc_rtc/gui/Transform.h>
+#include <mc_rtc/gui/Arrow.h>
 #include <mc_rtc/gui/plot.h>
 #include <mc_rbdyn/rpy_utils.h>
 #include <algorithm>
@@ -15,6 +16,19 @@
 
 void HammeringTask_Torque::addToGUI()
 {
+  this->gui()->addElement({}, mc_rtc::gui::Button("Stop & Return to Initial", [this]() {
+    sequence_stop_requested_ = true;
+    return_to_initial_requested_ = true;
+    alignment_active_ = false;
+    alignment_auto_strike_ = false;
+    if(ee_jog_enabled_)
+    {
+      enable_ee_jog(false);
+    }
+    ee_jog_hold_current_pose_ = false;
+    mc_rtc::log::warning("[GUI] Stop & Return to Initial triggered!");
+  }));
+
   this->gui()->addElement({"Hammering task"},
     mc_rtc::gui::Button("Export Impact Data (Task 1)", [this]() {
       export_impact_prediction_data();
@@ -28,6 +42,49 @@ void HammeringTask_Torque::addToGUI()
     ),
     mc_rtc::gui::Transform("Hammer_head Frame (Real)",
       [this]() { return this->realRobot().frame(params_.hammer_head_frame).position(); }
+    ),
+    mc_rtc::gui::Arrow("Real Hammer Normal",
+      mc_rtc::gui::ArrowConfig(mc_rtc::gui::Color(0.1, 0.4, 1.0)),
+      [this]() -> Eigen::Vector3d {
+        return this->realRobot().frame(params_.hammer_head_frame).position().translation();
+      },
+      [this]() -> Eigen::Vector3d {
+        const auto X_real = this->realRobot().frame(params_.hammer_head_frame).position();
+        const Eigen::Vector3d dir = (X_real.rotation().transpose() * normal_vector_to_align_in_hammerhead_frame).normalized();
+        return X_real.translation() + 0.20 * dir;
+      }
+    ),
+    mc_rtc::gui::Arrow("Target Hammer Normal @ Setpoint",
+      mc_rtc::gui::ArrowConfig(mc_rtc::gui::Color(1.0, 0.15, 0.15)),
+      [this]() -> Eigen::Vector3d {
+        return bspline_active_ ? nominal_bspline_pos_ : params_.trajectory.nail_target_position;
+      },
+      [this]() -> Eigen::Vector3d {
+        const Eigen::Vector3d origin = bspline_active_ ? nominal_bspline_pos_ : params_.trajectory.nail_target_position;
+        const Eigen::Vector3d dir = (-nail_normal_vector_world_frame).normalized();
+        return origin + 0.20 * dir;
+      }
+    ),
+    mc_rtc::gui::Arrow("Tracking Error (Real -> Setpoint)",
+      mc_rtc::gui::ArrowConfig(mc_rtc::gui::Color(1.0, 0.75, 0.0)),
+      [this]() -> Eigen::Vector3d {
+        return this->realRobot().frame(params_.hammer_head_frame).position().translation();
+      },
+      [this]() -> Eigen::Vector3d {
+        const Eigen::Vector3d real_pos = this->realRobot().frame(params_.hammer_head_frame).position().translation();
+        return bspline_active_ ? nominal_bspline_pos_ : real_pos;
+      }
+    ),
+    mc_rtc::gui::Arrow("DOB Offset (Setpoint -> QP Target)",
+      mc_rtc::gui::ArrowConfig(mc_rtc::gui::Color(0.1, 0.9, 0.3)),
+      [this]() -> Eigen::Vector3d {
+        const Eigen::Vector3d real_pos = this->realRobot().frame(params_.hammer_head_frame).position().translation();
+        return bspline_active_ ? nominal_bspline_pos_ : real_pos;
+      },
+      [this]() -> Eigen::Vector3d {
+        const Eigen::Vector3d real_pos = this->realRobot().frame(params_.hammer_head_frame).position().translation();
+        return bspline_active_ ? control_target_pos_ : real_pos;
+      }
     )
   );
 
@@ -59,7 +116,25 @@ void HammeringTask_Torque::addToGUI()
       [this](double w) { params_.trajectory.weight = std::max(0.0, w); }),
     mc_rtc::gui::ArrayInput("Dimension Weights [rx, ry, rz, tx, ty, tz]",
       [this]() { return params_.trajectory.dimweights; },
-      [this](const Eigen::Vector6d & dw) { params_.trajectory.dimweights = dw; })
+      [this](const Eigen::Vector6d & dw) { params_.trajectory.dimweights = dw; }),
+    mc_rtc::gui::NumberInput("Orientation Target Weight",
+      [this]() { return params_.vector_orientation.weight; },
+      [this](double w) { params_.vector_orientation.weight = std::max(0.0, w); }),
+    mc_rtc::gui::NumberInput("Orientation Stiffness",
+      [this]() { return params_.vector_orientation.stiffness; },
+      [this](double s) { params_.vector_orientation.stiffness = std::max(0.0, s); }),
+    mc_rtc::gui::NumberInput("Orientation Damping",
+      [this]() { return params_.vector_orientation.damping; },
+      [this](double d) { params_.vector_orientation.damping = std::max(0.0, d); }),
+    mc_rtc::gui::NumberInput("Orientation Min Weight Ratio [0..1]",
+      [this]() { return params_.vector_orientation.min_weight_ratio; },
+      [this](double r) { params_.vector_orientation.min_weight_ratio = std::clamp(r, 0.0, 1.0); }),
+    mc_rtc::gui::NumberInput("Orientation Ramp End Fraction [0.1..1]",
+      [this]() { return params_.vector_orientation.weight_ramp_end_fraction; },
+      [this](double f) { params_.vector_orientation.weight_ramp_end_fraction = std::clamp(f, 0.1, 1.0); }),
+    mc_rtc::gui::NumberInput("Secondary Orientation Ratio [0..1]",
+      [this]() { return params_.vector_orientation.secondary_weight_ratio; },
+      [this](double r) { params_.vector_orientation.secondary_weight_ratio = std::clamp(r, 0.0, 1.0); })
   );
 
   // 1.2 End-Effector Tracker (Nail Finding & Positioning)
@@ -371,6 +446,9 @@ void HammeringTask_Torque::addToGUI()
 
   // 2. Impulse Constraint configuration
   this->gui()->addElement({"Hammering task", "Impulse Constraint"},
+    mc_rtc::gui::Checkbox("Enable Impulse Calculation",
+      [this]() { return params_.impulse.enable_calculation; },
+      [this]() { params_.impulse.enable_calculation = !params_.impulse.enable_calculation; }),
     mc_rtc::gui::Checkbox(params_.linear_constraint_button_name,
       [this]() { return params_.impulse.linear_impulsive_torque_ctr_flag; },
       [this]() { params_.impulse.linear_impulsive_torque_ctr_flag = !params_.impulse.linear_impulsive_torque_ctr_flag; }),
@@ -407,7 +485,13 @@ void HammeringTask_Torque::addToGUI()
   this->gui()->addElement({"Hammering task", "Peak Torque CBF"},
     mc_rtc::gui::Checkbox("Enable Analytical Peak Torque CBF",
       [this]() { return params_.peak_torque.enable; },
-      [this]() { params_.peak_torque.enable = !params_.peak_torque.enable; }),
+      [this]() {
+        params_.peak_torque.enable = !params_.peak_torque.enable;
+        if(!params_.peak_torque.enable)
+        {
+          params_.impulse.enable_calculation = true;
+        }
+      }),
     mc_rtc::gui::NumberInput("CBF Gamma (Convergence Rate)",
       [this]() { return params_.peak_torque.gamma; },
       [this](double val) {
@@ -608,6 +692,132 @@ void HammeringTask_Torque::addToGUI()
       [this](double v) { params_.retract.transform_task_weight = std::max(0.0, v); }),
     mc_rtc::gui::Label("Active Stiffness", [this]() { return retract_active_stiffness; }),
     mc_rtc::gui::Label("Active Damping", [this]() { return retract_active_damping; })
+  );
+
+  this->gui()->addElement({"Debug", "Hammer Geometry"},
+    mc_rtc::gui::Checkbox("Visualize Hammer Holder & Head CYS",
+      [this]() { return debug_show_hammer_frames_; },
+      [this]() {
+        debug_show_hammer_frames_ = !debug_show_hammer_frames_;
+        if(debug_show_hammer_frames_)
+        {
+          if(robot().hasBody("Hammer"))
+          {
+            this->gui()->addElement({"Debug", "Hammer Geometry"},
+              mc_rtc::gui::Transform("Hammer Holder CYS",
+                [this]() { return realRobot().bodyPosW("Hammer"); }));
+          }
+          if(robot().hasFrame(params_.hammer_head_frame))
+          {
+            this->gui()->addElement({"Debug", "Hammer Geometry"},
+              mc_rtc::gui::Transform("Hammer Head CYS",
+                [this]() { return realRobot().frame(params_.hammer_head_frame).position(); }));
+          }
+        }
+        else
+        {
+          this->gui()->removeElement({"Debug", "Hammer Geometry"}, "Hammer Holder CYS");
+          this->gui()->removeElement({"Debug", "Hammer Geometry"}, "Hammer Head CYS");
+        }
+      }),
+    mc_rtc::gui::ArrayLabel("Holder -> Head (Local Hammer frame) [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d {
+        if(!realRobot().hasBody("Hammer") || !realRobot().hasFrame(params_.hammer_head_frame))
+          return Eigen::Vector3d::Zero();
+        sva::PTransformd X_W_holder = realRobot().bodyPosW("Hammer");
+        sva::PTransformd X_W_head = realRobot().frame(params_.hammer_head_frame).position();
+        Eigen::Vector3d d_W = X_W_head.translation() - X_W_holder.translation();
+        return (X_W_holder.rotation() * d_W) * 1e3;
+      }),
+    mc_rtc::gui::Label("Holder -> Head Distance [mm]",
+      [this]() {
+        if(!realRobot().hasBody("Hammer") || !realRobot().hasFrame(params_.hammer_head_frame)) return 0.0;
+        return (realRobot().frame(params_.hammer_head_frame).position().translation()
+                - realRobot().bodyPosW("Hammer").translation()).norm() * 1e3;
+      })
+  );
+
+  // 7. Disturbance Observer (DOB) Lag Compensation
+  this->gui()->addElement({"Hammering task", "DOB Compensation"},
+    mc_rtc::gui::Checkbox("Enable DOB Compensation",
+      [this]() { return params_.sag_comp.enable; },
+      [this]() {
+        params_.sag_comp.enable = !params_.sag_comp.enable;
+        if(!params_.sag_comp.enable) set_sag_compensation_active(false);
+      }),
+    mc_rtc::gui::Label("DOB State", [this]() { return sag_comp_active_ ? "ACTIVE (closed-loop)" : "FROZEN (open-loop)"; }),
+    mc_rtc::gui::NumberInput("DOB Kp (Servo Lag)",
+      [this]() { return params_.sag_comp.kp; },
+      [this](double v) { params_.sag_comp.kp = std::clamp(v, 0.0, 0.99); }),
+    mc_rtc::gui::NumberInput("DOB Ki (Tracking Integral)",
+      [this]() { return params_.sag_comp.ki; },
+      [this](double v) { params_.sag_comp.ki = std::clamp(v, 0.0, 10.0); }),
+    mc_rtc::gui::NumberInput("DOB Velocity Lead [s]",
+      [this]() { return params_.sag_comp.vel_lead_time; },
+      [this](double v) { params_.sag_comp.vel_lead_time = std::max(0.0, v); }),
+    mc_rtc::gui::NumberInput("DOB Filter Tau [s]",
+      [this]() { return params_.sag_comp.dynamic_filter_tau; },
+      [this](double v) { params_.sag_comp.dynamic_filter_tau = std::max(1e-3, v); }),
+    mc_rtc::gui::NumberInput("DOB Pre-Impact Freeze [s]",
+      [this]() { return params_.sag_comp.pre_impact_freeze_duration; },
+      [this](double v) { params_.sag_comp.pre_impact_freeze_duration = std::clamp(v, 0.0, 0.5); }),
+    mc_rtc::gui::NumberInput("DOB Max Offset XY [m]",
+      [this]() { return params_.sag_comp.max_offset_xy; },
+      [this](double v) { params_.sag_comp.max_offset_xy = std::max(0.0, v); }),
+    mc_rtc::gui::NumberInput("DOB Max Offset Z [m]",
+      [this]() { return params_.sag_comp.max_offset_z; },
+      [this](double v) { params_.sag_comp.max_offset_z = std::max(0.0, v); }),
+    mc_rtc::gui::ArrayLabel("Static DOB Offset [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return sag_comp_offset_ * 1e3; }),
+    mc_rtc::gui::ArrayLabel("Dynamic DOB Offset [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return dynamic_comp_offset_ * 1e3; }),
+    mc_rtc::gui::ArrayLabel("DOB Integral Offset [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return dob_integral_offset_ * 1e3; })
+  );
+
+  this->gui()->addElement({"Force Sensors"},
+    mc_rtc::gui::ArrayLabel("LH Raw Force [N]", {"fx", "fy", "fz"}, [this]() { return lh_wrench_raw_.force(); }),
+    mc_rtc::gui::Label("LH Raw Force Norm [N]", [this]() { return lh_wrench_raw_.force().norm(); }),
+    mc_rtc::gui::ArrayLabel("LH External Force [N]", {"fx", "fy", "fz"}, [this]() { return lh_wrench_comp_.force(); }),
+    mc_rtc::gui::ArrayLabel("LH External Couple [Nm]", {"cx", "cy", "cz"}, [this]() { return lh_wrench_comp_.couple(); }),
+    mc_rtc::gui::Label("LH External Force Norm [N]", [this]() { return lh_wrench_comp_.force().norm(); }),
+    mc_rtc::gui::Label("LH Inertial Force Norm [N]", [this]() { return lh_inertial_wrench_.force().norm(); }),
+    mc_rtc::gui::Checkbox("Enable LH Inertia Compensation",
+      [this]() { return lh_inertia_comp_enabled_; },
+      [this]() { lh_inertia_comp_enabled_ = !lh_inertia_comp_enabled_; }),
+    mc_rtc::gui::Button("Tare LeftHand Force Sensor", [this]() { tare_lh_force_sensor(); }),
+    mc_rtc::gui::Button("Reset LH Tare Offset", [this]() {
+      lh_tare_offset_ = sva::ForceVecd::Zero();
+      mc_rtc::log::info("[GUI] Reset LeftHandForceSensor tare offset to zero.");
+    }),
+    mc_rtc::gui::ArrayLabel("Nail/Bertec Force [N]", {"fx", "fy", "fz"}, [this]() { return bertec_wrench_.force(); }),
+    mc_rtc::gui::ArrayLabel("Nail/Bertec Couple [Nm]", {"cx", "cy", "cz"}, [this]() { return bertec_wrench_.couple(); }),
+    mc_rtc::gui::Label("Nail/Bertec Force Norm [N]", [this]() { return bertec_wrench_.force().norm(); }),
+    mc_rtc::gui::Force("LH Compensated Force Visual",
+      [this]() { return lh_wrench_comp_; },
+      [this]() { return robot().frame(params_.hammer_head_frame).position(); })
+  );
+
+  this->gui()->addElement({"Alignment"},
+    mc_rtc::gui::Label("Tap Index", [this]() { return alignment_tap_index_; }),
+    mc_rtc::gui::Label("Contact Source", [this]() { return last_alignment_est_.contact_source; }),
+    mc_rtc::gui::ArrayLabel("Est Error XY [m]", {"x", "y"},
+      [this]() { return last_alignment_est_.estimated_error_xy_world; }),
+    mc_rtc::gui::ArrayLabel("Head Moment Impulse [Nm*s]", {"mx", "my", "mz"},
+      [this]() { return last_alignment_est_.J_m_head; }),
+    mc_rtc::gui::Label("Tangential Force Ratio", [this]() { return last_alignment_est_.tangential_force_ratio; }),
+    mc_rtc::gui::Label("Converged", [this]() { return last_alignment_update_.converged ? "YES" : "NO"; }),
+    mc_rtc::gui::NumberInput("Learning Rate XY",
+      [this]() { return params_.alignment.learning_rate_xy; },
+      [this](double v) { params_.alignment.learning_rate_xy = std::clamp(v, 0.05, 1.0); }),
+    mc_rtc::gui::ComboInput("Sensor Mode",
+      std::vector<std::string>{"fused", "lh_only", "nail_only"},
+      [this]() { return params_.alignment.sensor_mode; },
+      [this](const std::string & m) { params_.alignment.sensor_mode = m; }),
+    mc_rtc::gui::Button("Reset Alignment", [this]() {
+      reset_alignment_state();
+      mc_rtc::log::info("[GUI] Alignment estimator state reset.");
+    })
   );
 
   this->gui()->addElement({"Plots"},

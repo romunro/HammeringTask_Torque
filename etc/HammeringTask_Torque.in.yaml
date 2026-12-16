@@ -25,7 +25,7 @@ robots:
     module: object/nail
     init_pos:
       translation:
-      - 0.4
+      - 0.6
       - 0.4
       - 0.9
       rotation:
@@ -37,15 +37,46 @@ robots:
 collisions:
 - type: collision
   useMinimal: true
+  collisions:
+  - body1: Hammer
+    body2: Larm_Link2
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Larm_Link3
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Larm_Link4
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Chest_Link2
+    iDist: 0.06
+    sDist: 0.02
+    damping: 0.0
+  - body1: Hammer
+    body2: Body
+    iDist: 0.06
+    sDist: 0.02
+    damping: 0.0
+  - body1: Hammer
+    body2: Lleg_Link2
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
 
 ControlMode: Position
 
 # Posture task (tuned for position-controlled LIPM stabilization)
 hrp5_p:
   posture:
-    stiffness: 2.0
-    damping: 10.0
-    weight: 8.0
+    stiffness: 10.0
+    damping: 6.32
+    weight: 10.0
     return_to_posture_time: 4.0
 
 global_controller_params:
@@ -102,21 +133,27 @@ global_controller_params:
     K: 0.5
     infTorque: false
     filter_cutoff_frequency: 5.0
+    enable_impulse_calculation: false
   hitting_tasks_paramater:
-    bspline_task_weight: 500
-    bspline_duration: 1.0
+    bspline_task_weight: 10000
+    bspline_duration: 1.5
     bspline_waypoint_height: 0.12
-    bspline_task_stiffness: 25
-    bspline_task_damping: 10
-    bspline_dimweight_tx: 1
-    bspline_dimweight_ty: 1
-    bspline_dimweight_tz: 1
+    approach_waypoint_height: 0.07
+    enable_vertical_approach: true
+    bspline_task_stiffness: 200
+    bspline_task_damping: 28.3
+    bspline_dimweight_tx: 5.0
+    bspline_dimweight_ty: 5.0
+    bspline_dimweight_tz: 2.0
     bspline_dimweight_rx: 0
     bspline_dimweight_ry: 0
     bspline_dimweight_rz: 0
-    vector_orientation_task_weight: 200
-    vector_orientation_task_stiffness: 15
-    vector_orientation_task_damping: 7.75
+    vector_orientation_task_weight: 4000
+    vector_orientation_task_stiffness: 120
+    vector_orientation_task_damping: 21.9
+    vector_orientation_min_weight_ratio: 0.0025
+    vector_orientation_weight_ramp_end_fraction: 0.40
+    vector_orientation_secondary_weight_ratio: 0.05
     curve_constraints:
       final_velocity:
       - 0
@@ -127,11 +164,40 @@ global_controller_params:
       - 0
       - 0
     nail_target_position:
-      - 0.4
+      - 0.6
       - 0.4
       - 0.9
+  alignment:
+    enable: true
+    probe_final_velocity_z: -0.18
+    probe_duration: 1.2
+    lh_contact_threshold: 15.0
+    bertec_contact_threshold: 15.0
+    baseline_window_ms: [50.0, 10.0]
+    impulse_window_ms: 60.0
+    learning_rate_xy: 0.65
+    max_step_xy: 0.008
+    max_total_correction_xy: 0.040
+    convergence_tol_xy: 0.002
+    convergence_moment_tol: 0.15
+    max_probe_taps: 8
+    sensor_mode: "fused"
+    sim_nail_sensor_name: "NailForceSensor"
+    sim_target_offset: [0.0, 0.0, 0.0]
+    tangential_ratio_threshold: 0.85
+  sag_compensation:
+    enable: true
+    gain: 0.8
+    filter_tau: 0.15
+    max_offset_xy: 0.030
+    max_offset_z: 0.035
+    pre_impact_freeze_duration: 0.025
+    kp: 0.85
+    ki: 0.0
+    vel_lead_time: 0.010
+    dynamic_filter_tau: 0.035
   mass_maximization:
-    weight: 0.01
+    weight: 0.50
     stiffness: 10.0
     damping: 6.32
     optimization_weight: 0.0
@@ -203,6 +269,10 @@ global_controller_params:
 states:
   Hammer::Swing:
     base: HammeringSwing
+  Hammer::AlignProbe:
+    base: HammeringAlignProbe
+  Hammer::AlignMeasure:
+    base: HammeringAlignMeasure
   Hammer::Retract:
     base: HammeringRetract
     post_impact_get_away_distance: [0.0, 0.0, 0.20]
@@ -226,6 +296,34 @@ states:
     transitions:
     - - HammeringInitial
       - BUTTON_CLICKED
+      - Hammer::Swing
+      - Auto
+    - - HammeringInitial
+      - ALIGN_CLICKED
+      - Hammer::AlignProbe
+      - Auto
+    - - Hammer::AlignProbe
+      - CONTACT
+      - Hammer::AlignMeasure
+      - Auto
+    - - Hammer::AlignProbe
+      - TIMEOUT
+      - Hammer::AlignMeasure
+      - Auto
+    - - Hammer::AlignProbe
+      - STOP
+      - Hammer::Retract
+      - Auto
+    - - Hammer::AlignMeasure
+      - MEASURED
+      - Hammer::Retract
+      - Auto
+    - - Hammer::Retract
+      - NEXT_PROBE
+      - Hammer::AlignProbe
+      - Auto
+    - - Hammer::Retract
+      - ALIGNED_STRIKE
       - Hammer::Swing
       - Auto
     - - Hammer::Swing

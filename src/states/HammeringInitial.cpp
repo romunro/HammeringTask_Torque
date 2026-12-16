@@ -13,7 +13,10 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
 
   ctl.in_initial_state_ = true;
+  ctl.set_sag_compensation_active(true);
+  ctl.initial_return_ramp_active_ = false;
   button_clicked_ = false;
+  align_clicked_ = false;
   ctl.impulsive_constraint_flag = false;
   ctl.impact_detected = false;
   ctl.params_.impulse.activation_height = 0.0;
@@ -31,6 +34,29 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
     ctl.ee_jog_hold_current_pose_ = false;
     button_clicked_ = true;
   }));
+
+  if(ctl.params_.alignment.enable)
+  {
+    ctl.gui()->addElement({}, mc_rtc::gui::Button("Start Auto-Align", [this, &ctl]() {
+      if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
+      ctl.alignment_active_ = true;
+      ctl.alignment_auto_strike_ = false;
+      ctl.sequence_stop_requested_ = false;
+      ctl.ee_jog_hold_current_pose_ = false;
+      ctl.reset_alignment_state();
+      align_clicked_ = true;
+    }));
+    ctl.gui()->addElement({}, mc_rtc::gui::Button("Start Auto-Align + Strike", [this, &ctl]() {
+      if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
+      ctl.alignment_active_ = true;
+      ctl.alignment_auto_strike_ = true;
+      ctl.number_of_hits = 0;
+      ctl.sequence_stop_requested_ = false;
+      ctl.ee_jog_hold_current_pose_ = false;
+      ctl.reset_alignment_state();
+      align_clicked_ = true;
+    }));
+  }
 
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
@@ -60,6 +86,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
     if(!ctl.ee_jog_hold_current_pose_ && max_diff > 0.01)
     {
       return_ramp_active_ = true;
+      ctl.initial_return_ramp_active_ = true;
       posture->posture(start_q_);
       mc_rtc::log::info(
           "[HammeringInitial] Smoothly returning to initial posture over {:.2f}s (max joint diff = {:.3f} rad).",
@@ -68,6 +95,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
     else
     {
       return_ramp_active_ = false;
+      ctl.initial_return_ramp_active_ = false;
       posture->posture(start_q_);
       posture->stiffness(ctl.params_.posture.base_stiffness);
       posture->weight(ctl.params_.posture.base_weight);
@@ -82,6 +110,9 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   double dt = ctl.solver().dt();
   total_time_elapsed_ += dt;
+
+  // Mirror ramp flag onto the controller every tick for task-inventory logging (WS-1)
+  ctl.initial_return_ramp_active_ = return_ramp_active_;
 
   auto posture = ctl.getPostureTask(ctl.robot().name());
 
@@ -151,6 +182,16 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
     posture->damping(ctl.params_.posture.base_damping);
   }
 
+  if(align_clicked_)
+  {
+    if(ctl.stabilizing_eval_norm < 0.25 && ctl.stabilizer_dcm_error_norm_ < 0.04)
+    {
+      mc_rtc::log::info("[HammeringInitial] Auto-Align triggered (auto_strike={}).", ctl.alignment_auto_strike_);
+      output("ALIGN_CLICKED");
+      return true;
+    }
+  }
+
   if(button_clicked_ && ctl.number_of_hits < ctl.params_.impact.max_hits)
   {
     if(ctl.stabilizing_eval_norm < 0.25 && ctl.stabilizer_dcm_error_norm_ < 0.04)
@@ -170,7 +211,10 @@ void HammeringInitial::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   ctl.in_initial_state_ = false;
+  ctl.initial_return_ramp_active_ = false;
   ctl_.gui()->removeElement({}, "Start hammering");
+  ctl_.gui()->removeElement({}, "Start Auto-Align");
+  ctl_.gui()->removeElement({}, "Start Auto-Align + Strike");
 }
 
 EXPORT_SINGLE_STATE("HammeringInitial", HammeringInitial)

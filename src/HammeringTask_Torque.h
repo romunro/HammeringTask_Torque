@@ -25,6 +25,10 @@
 #include <memory>
 #include "api.h"
 #include "Parameters.h"
+#include "alignment/AlignmentTypes.h"
+#include "alignment/ImpactWrenchAnalyzer.h"
+#include "alignment/AlignmentUpdater.h"
+#include "alignment/SimNailSensor.h"
 
 typedef Eigen::Vector3d Point;
 typedef Point point_t;
@@ -74,9 +78,10 @@ public:
   bool ee_jog_enabled_ = false;
   bool ee_jog_hold_current_pose_ = false;
   bool return_to_initial_requested_ = false;
-  double ee_jog_stiffness_ = 60.0;
-  double ee_jog_damping_ = 15.49;
-  double ee_jog_weight_ = 500.0;
+  // Critically damped: D = 2*sqrt(K) with K = 120 -> D ~= 21.91 (WS-1 tuning)
+  double ee_jog_stiffness_ = 120.0;
+  double ee_jog_damping_ = 21.9089; // 2 * sqrt(120.0), critical damping
+  double ee_jog_weight_ = 800.0;
   double ee_jog_max_linear_vel_ = 0.08;  // 8 cm/s (humanoid-safe)
   double ee_jog_max_angular_vel_ = 0.35; // ~20 deg/s
   Eigen::Vector3d ee_jog_min_bounds_ = {0.10, -0.20, 0.55};
@@ -105,10 +110,11 @@ public:
   // Runtime State
   bool impact_detected = false;
   bool impulsive_constraint_flag = false;
-  bool force_felt = false;
   bool bspline_active_ = false;
   bool sequence_stop_requested_ = false;
   bool in_initial_state_ = false;
+  // Mirrors HammeringInitial::return_ramp_active_ for task-inventory logging (WS-1)
+  bool initial_return_ramp_active_ = false;
 
   int trajectories_executed = 0;
   int number_of_hits = 0;
@@ -134,8 +140,6 @@ public:
   // Telemetry & Logs
   double effective_mass = 0.0;
   double effective_mass_d = 0.0;
-  double effective_mass_dd = 0.0;
-  double eff_mass_diff_checker = 0.0;
 
   Eigen::Vector3d hammer_tip_actual_velocity_vector = {0, 0, 0};
   Eigen::Vector3d hammer_tip_actual_position_vector = {0, 0, 0};
@@ -145,11 +149,9 @@ public:
 
   Eigen::Vector3d hammer_tip_reference_velocity_vector = {0, 0, 0};
   Eigen::Vector3d hammer_tip_reference_position_vector = {0, 0, 0};
-  Eigen::Vector3d bspline_tracking_error = {0, 0, 0};
-  Eigen::VectorXd bspline_eval;
-  double bspline_eval_norm = 0.0;
   double projected_momentum_of_hammer_tip = 0.0;
   double vector_orientation_error = 0.0;
+  double vector_orientation_active_weight_ = 0.0;
 
   std::vector<double> qd;
   Eigen::VectorXd qdm;
@@ -181,11 +183,6 @@ public:
   Eigen::Vector3d nominal_com_ = Eigen::Vector3d::Zero();
   int zero_imu_ticks_ = 0;
   bool zero_imu_warned_ = false;
-
-  double com_eval_norm = 0.0;
-  double pelvis_eval_norm = 0.0;
-  double torso_eval_norm = 0.0;
-  double contacts_eval_norm = 0.0;
 
   // Solver constraints & tasks
   std::unique_ptr<mc_solver::DynamicsConstraint> dynamicsConstraint;
@@ -231,4 +228,61 @@ public:
   bool enable_retract_compliancy = true;
   std::vector<double> sim_friction_torques_;
   std::vector<double> joint_friction_torques_;
+
+  // Force-based hammer-nail alignment (WS-4 / WS-5)
+  hammer_alignment::ImpactWrenchAnalyzer wrench_analyzer_;
+  hammer_alignment::AlignmentUpdater alignment_updater_;
+  hammer_alignment::SimNailSensorBridge sim_nail_bridge_;
+  bool sim_nail_sensor_connected_ = false;
+  sva::ForceVecd sim_nail_wrench_ = sva::ForceVecd::Zero();
+  bool alignment_active_ = false;
+  bool alignment_auto_strike_ = false;
+  int alignment_tap_index_ = 0;
+  Eigen::Vector3d sim_true_nail_pos_ = Eigen::Vector3d::Zero();
+  hammer_alignment::AlignmentEstimate last_alignment_est_;
+  hammer_alignment::AlignmentUpdateResult last_alignment_update_;
+
+  hammer_alignment::AlignmentConfig build_alignment_config() const;
+  void push_alignment_wrench_sample(double t);
+  void reset_alignment_state();
+
+  // O(1) LeftHandForceSensor gravity + inertia + tare compensation
+  std::vector<int> lh_downstream_bodies_;
+  sva::ForceVecd lh_wrench_raw_ = sva::ForceVecd::Zero();
+  sva::ForceVecd lh_wrench_no_grav_ = sva::ForceVecd::Zero();
+  sva::ForceVecd lh_inertial_wrench_ = sva::ForceVecd::Zero();
+  sva::ForceVecd lh_tare_offset_ = sva::ForceVecd::Zero();
+  sva::ForceVecd lh_wrench_comp_ = sva::ForceVecd::Zero();
+  bool lh_inertia_comp_enabled_ = true;
+  bool debug_show_hammer_frames_ = false;
+  void init_lh_downstream_bodies();
+  void update_lh_compensated_wrench();
+  void tare_lh_force_sensor();
+
+  // Hybrid Position-mode outer-loop sag compensation (freezes -> open-loop before impact & during compliant retract)
+  bool sag_comp_active_ = true;
+  Eigen::Vector3d sag_comp_offset_ = Eigen::Vector3d::Zero();
+
+  // Dynamic B-spline DOB lag compensation applied to TransformTask control target (logged for analysis)
+  Eigen::Vector3d dynamic_comp_offset_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d dynamic_comp_vel_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d dob_integral_offset_ = Eigen::Vector3d::Zero();
+  // Pure open-loop B-spline setpoint x_nom(t) and compensated QP control target x_nom(t) + dynamic_comp_offset_
+  Eigen::Vector3d nominal_bspline_pos_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d control_target_pos_ = Eigen::Vector3d::Zero();
+
+  void set_sag_compensation_active(bool active);
+  void update_sag_compensation(double dt);
+
+  // Shared helpers for HammeringSwing & HammeringAlignProbe
+  static Eigen::Vector3d clamp_comp_offset(const Eigen::Vector3d & v, double max_xy, double max_z);
+  Eigen::Matrix3d compute_swing_strike_orientation(const Eigen::Vector3d & n_world, Eigen::Vector3d & y_out_world) const;
+  double compute_orientation_weight(double t_elapsed, double duration) const;
+  double compute_vector_orientation_error() const;
+  void reset_dynamic_dob(bool seed_from_static);
+  const Eigen::Vector3d & dynamic_comp_vel() const { return dynamic_comp_vel_; }
+  const Eigen::Vector3d & update_dynamic_dob(const Eigen::Vector3d & x_nom,
+                                             const Eigen::Vector3d & x_cmd,
+                                             const Eigen::Vector3d & v_nom,
+                                             double dt);
 };

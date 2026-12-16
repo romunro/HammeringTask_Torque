@@ -12,6 +12,7 @@ struct HammeringInitial : mc_control::fsm::State
 
 private:
   bool button_clicked_ = false;
+  bool align_clicked_ = false;
   double total_time_elapsed_ = 0.0;
   double ramp_elapsed_ = 0.0;
   bool return_ramp_active_ = false;

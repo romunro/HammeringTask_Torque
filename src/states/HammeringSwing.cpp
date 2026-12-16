@@ -1,6 +1,7 @@
 #include "HammeringSwing.h"
 #include "../HammeringTask_Torque.h"
 #include <mc_rtc/logging.h>
+#include <mc_rtc/gui/Trajectory.h>
 #include <mc_rbdyn/PlanarSurface.h>
 #include <cmath>
 #include <algorithm>
@@ -19,6 +20,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   ctl.impact_detected = false;
   ctl.bertec_triggered_last_hit_ = false;
   ctl.swing_exit_reason_ = "running";
+  ctl.set_sag_compensation_active(true);
   ctl.params_.impulse.activation_height = 0.0;
 
   peak_lh_force_vec_.setZero();
@@ -42,38 +44,57 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   curve_constraints_.end_vel = ctl.nail_rot.transpose() * ctl.params_.trajectory.final_velocity;
 
   nail_point_ = ctl.params_.trajectory.nail_target_position;
+  // B-spline target stays 100% pinned to the nail head; dynamic lag compensation is applied
+  // to the separate TransformTask control target (never to the pure B-spline curve itself).
   end_point_ = nail_point_;
 
   Eigen::Vector3d current_pos = ctl.robot().frame(ctl.params_.hammer_head_frame).position().translation();
-  mc_trajectory::BSpline::waypoints_t posWp = {
-    (current_pos + nail_point_) / 2.0 + ctl.nail_normal_vector_world_frame * ctl.params_.trajectory.waypoint_height
-  };
-  std::vector<std::pair<double, Eigen::Matrix3d>> oriWp = {};
-
-  // Compute consistent swing strike orientation from current horizontal pointing direction
-  // (keeps hammer pointing out along its pre-swing heading without hardcoding a 90 deg roll)
   const Eigen::Vector3d n_world = ctl.nail_normal_vector_world_frame.normalized();
-  const Eigen::Matrix3d R_curr = ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation();
-  Eigen::Vector3d y_out_world = R_curr.transpose() * ctl.secondary_axis_in_hammerhead_frame;
-  y_out_world -= y_out_world.dot(n_world) * n_world;
-  if(y_out_world.norm() > 1e-3)
+
+  // WS-2: vertical approach waypoint. When enabled, the B-spline gets a second waypoint
+  // p_approach = nail_point_ + n_world * approach_waypoint_height directly above the target.
+  // The final segment (p_apex -> p_approach -> end_point_) descends vertically along -n_world,
+  // guaranteeing v_x, v_y ~ 0 over the last approach_waypoint_height of Z descent even when
+  // current_pos starts offset in XY or contact happens early.
+  mc_trajectory::BSpline::waypoints_t posWp;
+  if(ctl.params_.trajectory.enable_vertical_approach && ctl.params_.trajectory.approach_waypoint_height > 1e-4)
   {
-    y_out_world.normalize();
+    const double h_app = ctl.params_.trajectory.approach_waypoint_height;
+    approach_waypoint_ = nail_point_ + n_world * h_app;
+
+    // Horizontal offset of current_pos from the nail axis (component perpendicular to n_world)
+    const Eigen::Vector3d d = current_pos - nail_point_;
+    const double xy_dist = (d - d.dot(n_world) * n_world).norm();
+
+    // Apex: midpoint of start/approach lifted by waypoint_height along n_world.
+    // Ensure it is strictly above BOTH endpoints along n_world so the curve never dips below them.
+    Eigen::Vector3d p_apex = (current_pos + approach_waypoint_) / 2.0 + n_world * ctl.params_.trajectory.waypoint_height;
+    const double h_ref = std::max(current_pos.dot(n_world), approach_waypoint_.dot(n_world));
+    if(p_apex.dot(n_world) < h_ref + 1e-3)
+    {
+      p_apex += n_world * (h_ref + 1e-3 - p_apex.dot(n_world));
+    }
+
+    posWp = {p_apex, approach_waypoint_};
+    mc_rtc::log::info(
+        "[HammeringSwing] Vertical approach enabled: apex=[{:.4f}, {:.4f}, {:.4f}], approach waypoint=[{:.4f}, {:.4f}, {:.4f}] "
+        "(h_app={:.3f} m, start XY offset from nail axis={:.4f} m)",
+        p_apex.x(), p_apex.y(), p_apex.z(),
+        approach_waypoint_.x(), approach_waypoint_.y(), approach_waypoint_.z(),
+        h_app, xy_dist);
   }
   else
   {
-    y_out_world = (ctl.strike_orientation().transpose() * ctl.secondary_axis_in_hammerhead_frame).normalized();
+    // Original single-waypoint behavior (backward compatible)
+    approach_waypoint_.setZero();
+    posWp = {(current_pos + nail_point_) / 2.0 + n_world * ctl.params_.trajectory.waypoint_height};
   }
-  const Eigen::Vector3d x_down_world = -n_world;
-  const Eigen::Vector3d z_side_world = x_down_world.cross(y_out_world).normalized();
-  Eigen::Matrix3d swing_strike_rot;
-  swing_strike_rot.row(0) = x_down_world.transpose();
-  swing_strike_rot.row(1) = y_out_world.transpose();
-  swing_strike_rot.row(2) = z_side_world.transpose();
-  ctl.last_swing_strike_orientation_ = swing_strike_rot;
+  // Compute consistent swing strike orientation from current horizontal pointing direction
+  // (keeps hammer pointing out along its pre-swing heading without hardcoding a 90 deg roll)
+  Eigen::Vector3d y_out_world;
+  strike_rot_ = ctl.compute_swing_strike_orientation(n_world, y_out_world);
+  ctl.last_swing_strike_orientation_ = strike_rot_;
   ctl.has_last_swing_orientation_ = true;
-
-  sva::PTransformd target(swing_strike_rot, end_point_);
 
   mc_rtc::log::info(
       "[HammeringSwing] Hit {}/{}: BSpline start=[{:.4f}, {:.4f}, {:.4f}] -> target=[{:.4f}, {:.4f}, {:.4f}], "
@@ -85,61 +106,52 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       ctl.params_.trajectory.final_velocity.x(), ctl.params_.trajectory.final_velocity.y(), ctl.params_.trajectory.final_velocity.z(),
       ctl.params_.trajectory.stiffness, ctl.params_.trajectory.damping, ctl.params_.trajectory.weight);
 
-  bspline_task_ = std::make_shared<mc_tasks::BSplineTrajectoryTask>(
-      ctl.robot().frame(ctl.params_.hammer_head_frame),
+  // Pure open-loop B-spline plan (never modified by feedback)
+  bspline_ = std::make_unique<mc_trajectory::BSpline>(
       ctl.params_.trajectory.duration,
+      current_pos,
+      end_point_,
+      curve_constraints_,
+      posWp);
+  bspline_->update();
+  sampled_trajectory_ = bspline_->sampleTrajectory();
+  ctl.gui()->addElement({"Hammering task", "Debug"},
+    mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
+      [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
+
+  // Seed DOB offset from clamped static sag offset for zero step discontinuity at t=0
+  ctl.reset_dynamic_dob(true);
+  ctl.nominal_bspline_pos_ = current_pos;
+  ctl.control_target_pos_ = current_pos + ctl.dynamic_comp_offset_;
+
+  // Separate TransformTask QP control input: tracks x_ctrl = x_nom(t) + comp_offset_
+  transform_task_ = std::make_shared<mc_tasks::TransformTask>(
+      ctl.robot().frame(ctl.params_.hammer_head_frame),
       ctl.params_.trajectory.stiffness,
       ctl.params_.trajectory.weight,
-      target,
-      curve_constraints_,
-      posWp,
-      oriWp);
-
-  bspline_task_->setGains(ctl.params_.trajectory.stiffness, ctl.params_.trajectory.damping);
-  bspline_task_->dimWeight(ctl.params_.trajectory.dimweights);
-  ctl.solver().addTask(bspline_task_);
+      false,
+      false);
+  transform_task_->name("HammerSwingTransform");
+  transform_task_->setGains(ctl.params_.trajectory.stiffness, ctl.params_.trajectory.damping);
+  transform_task_->dimWeight(ctl.params_.trajectory.dimweights);
+  transform_task_->target(sva::PTransformd(strike_rot_, ctl.control_target_pos_));
+  ctl.solver().addTask(transform_task_);
   ctl.bspline_active_ = true;
 
   // 2. Posture regularization: keep full posture weights on legs & torso for LIPM balance,
   // and relax ONLY left-arm joints in the nullspace using dimWeight
-  auto posture = ctl.getPostureTask(ctl.robot().name());
-  if(posture)
-  {
-    initial_posture_ = posture->posture();
+  last_arm_nullspace_weight_ = -1.0;
+  apply_arm_nullspace_gains(ctl_);
 
-    Eigen::VectorXd dimW = posture->dimWeight();
-    dimW.setOnes();
-    const auto & robot = ctl.robot();
-    auto dofOffset = robot.mb().joint(0).dof();
-
-    double arm_dim_weight = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
-
-    std::vector<tasks::qp::JointGains> jgs;
-    for(const auto & joint_name : mass_maximization_active_joints)
-    {
-      if(robot.hasJoint(joint_name))
-      {
-        auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
-        const auto & joint = robot.mb().joint(jIndex);
-        if(joint.dof() != 6)
-        {
-          auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
-          dimW.segment(dofIndex, joint.dof()).setConstant(arm_dim_weight);
-        }
-        jgs.push_back(tasks::qp::JointGains(joint_name, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping));
-      }
-    }
-    posture->dimWeight(dimW);
-    posture->jointGains(ctl.solver(), jgs);
-  }
-
-  // 3. Vector orientation tasks:
+  // 3. Vector orientation tasks (start at low weight, ramp smoothly to full weight before descent):
   //    (a) Primary: align hammer striking face normal (+X_body) with -nail_normal (-Z_world)
+  const double init_ori_weight = ctl.compute_orientation_weight(0.0, ctl.params_.trajectory.duration);
+  ctl.vector_orientation_active_weight_ = init_ori_weight;
   vector_orientation_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
       ctl.robot().frame(ctl.params_.hammer_head_frame),
       ctl.normal_vector_to_align_in_hammerhead_frame);
   vector_orientation_task_->targetVector(-ctl.nail_normal_vector_world_frame);
-  vector_orientation_task_->weight(ctl.params_.vector_orientation.weight);
+  vector_orientation_task_->weight(init_ori_weight);
   vector_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
   vector_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(vector_orientation_task_);
@@ -151,7 +163,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       ctl.secondary_axis_in_hammerhead_frame);
   secondary_orientation_task_->name("HammerSecondaryAxisOrientation");
   secondary_orientation_task_->targetVector(y_out_world);
-  secondary_orientation_task_->weight(0.5 * ctl.params_.vector_orientation.weight);
+  secondary_orientation_task_->weight(ctl.params_.vector_orientation.secondary_weight_ratio * init_ori_weight);
   secondary_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
   secondary_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(secondary_orientation_task_);
@@ -307,21 +319,12 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
           ctl.params_.peak_torque.update_frequency);
     }
   }
-  else if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
-  {
-    ctl.impulseConstraint = std::make_unique<mc_solver::ImpulseConstraint>(
-        bspline_task_, ctl.robots(), ctl.robot().robotIndex(),
-        ctl.robot().frame(ctl.params_.hammer_head_frame), ctl.nail_normal_vector_world_frame,
-        ctl.params_.impulse.lambda_high, ctl.params_.impulse.lambda_low,
-        ctl.params_.impulse.delta_t, ctl.params_.impulse.c_res,
-        ctl.params_.impulse.limit_multiplier, ctl.logger(),
-        ctl.params_.impulse.tau_high_multiplier, ctl.params_.impulse.K,
-        &ctl.params_.impulse.activation_height);
-    ctl.impulseConstraint->filterCutoffPeriod(ctl.filter_cutoff_period_);
-    mc_rtc::log::info("[HammeringSwing] Linear impulsive torque constraint created.");
-  }
   else
   {
+    if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
+    {
+      mc_rtc::log::warning("[HammeringSwing] Linear ImpulseConstraint requires BSplineTrajectoryTask; using constant ImpulseConstraint.");
+    }
     ctl.impulseConstraint = std::make_unique<mc_solver::ImpulseConstraint>(
         ctl.robots(), ctl.robot().robotIndex(),
         ctl.robot().frame(ctl.params_.hammer_head_frame), ctl.nail_normal_vector_world_frame,
@@ -338,19 +341,53 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
 bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  total_time_elapsed_ += ctl.solver().dt();
+  const double dt = ctl.solver().dt();
+  total_time_elapsed_ += dt;
 
-  if(bspline_task_)
+  if(bspline_ && transform_task_)
   {
-    ctl.hammer_tip_reference_velocity_vector = bezier_vel_from_task(bspline_task_, ctl.solver().dt());
-    ctl.hammer_tip_reference_position_vector = bspline_task_->target().translation();
-    ctl.bspline_eval = bspline_task_->evalTracking();
-    ctl.bspline_eval_norm = bspline_task_->evalTracking().norm();
+    const double t_eval = std::clamp(total_time_elapsed_, 0.0, ctl.params_.trajectory.duration);
+    const double t_remaining = ctl.params_.trajectory.duration - total_time_elapsed_;
+    if(t_remaining <= ctl.params_.sag_comp.pre_impact_freeze_duration)
+    {
+      ctl.set_sag_compensation_active(false);
+    }
+
+    // 1. Evaluate pure open-loop B-spline reference (never modified by feedback)
+    const auto res = bspline_->splev(t_eval, 2);
+    const Eigen::Vector3d & x_nom = res[0];
+    const Eigen::Vector3d & v_nom = res[1];
+    const Eigen::Vector3d & a_nom = res[2];
+
+    // 2. Compute DOB compensation offset from realRobot() lag (freezes pre-impact)
+    const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
+    const Eigen::Vector3d & dob_offset = ctl.update_dynamic_dob(x_nom, frame.position().translation(), v_nom, dt);
+
+    // 3. Feed separate control target (x_nom + dob_offset) to TransformTask
+    const Eigen::Vector3d x_ctrl = x_nom + dob_offset;
+    transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
+    // Feedforward DOB velocity (world frame) so the QP target tracks x_nom + dco_dot, not just v_nom
+    transform_task_->targetVel(
+        sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom + ctl.dynamic_comp_vel()));
+    Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
+    refAcc.tail<3>() = frame.position().rotation() * a_nom;
+    transform_task_->refAccel(refAcc);
+
+    ctl.nominal_bspline_pos_ = x_nom;
+    ctl.control_target_pos_ = x_ctrl;
+    ctl.hammer_tip_reference_velocity_vector = v_nom;
+    ctl.hammer_tip_reference_position_vector = end_point_;
   }
+
+  // Smoothly ramp vector orientation weights from low initial weight to full weight before descent
+  const double ori_w = ctl.compute_orientation_weight(total_time_elapsed_, ctl.params_.trajectory.duration);
+  ctl.vector_orientation_active_weight_ = ori_w;
+  if(vector_orientation_task_) vector_orientation_task_->weight(ori_w);
+  if(secondary_orientation_task_)
+    secondary_orientation_task_->weight(ctl.params_.vector_orientation.secondary_weight_ratio * ori_w);
 
   ctl.projected_momentum_of_hammer_tip =
       ctl.effective_mass * ctl.hammer_tip_actual_velocity_vector.dot(ctl.nail_normal_vector_world_frame);
-  ctl.bspline_tracking_error = ctl.hammer_tip_actual_position_vector - ctl.hammer_tip_reference_position_vector;
 
   // Detect downswing when reference velocity points downward along nail normal (after initial acceleration ticks)
   if(total_time_elapsed_ > 0.1 * ctl.params_.trajectory.duration
@@ -372,7 +409,7 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
       if(ctl.params_.impulse.activation_height <= 0.0)
       {
         ctl.params_.impulse.activation_height = (ctl.robot().frame(ctl.params_.hammer_head_frame).position().translation() -
-                                                 bspline_task_->target().translation()).norm();
+                                                 end_point_).norm();
       }
       if(ctl.impulseConstraint)
       {
@@ -383,9 +420,7 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     }
   }
 
-  Eigen::Matrix3d current_rot = ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation();
-  ctl.vector_orientation_error = vector_error(-ctl.nail_normal_vector_world_frame,
-                                              (current_rot.transpose() * ctl.normal_vector_to_align_in_hammerhead_frame).normalized());
+  ctl.vector_orientation_error = ctl.compute_vector_orientation_error();
 
   // ------------------------- Effective mass maximization task update ----------------------------
   // Skip expensive 10x backward-difference dynamics solves when optimization_weight is zero
@@ -416,32 +451,8 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     posture->posture(q_target);
   }
 
-  // Dynamically update left-arm nullspace posture weight/gains from GUI
-  if(posture)
-  {
-    Eigen::VectorXd dimW = posture->dimWeight();
-    const auto & robot = ctl.robot();
-    auto dofOffset = robot.mb().joint(0).dof();
-    double arm_dim_weight = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
-
-    std::vector<tasks::qp::JointGains> jgs;
-    for(const auto & joint_name : mass_maximization_active_joints)
-    {
-      if(robot.hasJoint(joint_name))
-      {
-        auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
-        const auto & joint = robot.mb().joint(jIndex);
-        if(joint.dof() != 6)
-        {
-          auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
-          dimW.segment(dofIndex, joint.dof()).setConstant(arm_dim_weight);
-        }
-        jgs.push_back(tasks::qp::JointGains(joint_name, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping));
-      }
-    }
-    posture->dimWeight(dimW);
-    posture->jointGains(ctl.solver(), jgs);
-  }
+  // Dynamically update left-arm nullspace posture weight/gains only when GUI values change
+  apply_arm_nullspace_gains(ctl_);
 
   // ------------------------- Dual-Sensor Impact & Early Exit Detection -------------------------
   Eigen::Vector3d lh_force_vec = Eigen::Vector3d::Zero();
@@ -487,9 +498,10 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
                              || (downswing_detected_ && hand_force >= 1.5 * ctl.params_.impact.sensor_force_threshold));
   bool lh_impact = lh_sensor_armed && (hand_force >= ctl.params_.impact.sensor_force_threshold);
 
-  // 3. Position fail-safe (hammer tip passes below target Z while inside proximity zone)
+  // 3. Position fail-safe (PHYSICAL realRobot() hammer tip passes below target Z while inside proximity zone;
+  //    using realRobot() prevents premature exit while the physical hammer still lags ~15-20 mm above the nail)
   bool position_contact = downswing_detected_ && within_impact_zone
-                          && (ctl.hammer_tip_actual_position_vector.z() <= ctl.params_.trajectory.nail_target_position.z() - 0.005);
+                          && (ctl.hammer_tip_actual_position_vector_realrobot.z() <= ctl.params_.trajectory.nail_target_position.z() - 0.005);
 
   // 4. Safety tracking-error guard (optional)
   bool tracking_error_trip = ctl.params_.safety.enable_tracking_error_guard
@@ -498,7 +510,9 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   bool impact_exit = (bertec_impact || lh_impact || position_contact);
   bool timeout_exit = (total_time_elapsed_ >= ctl.params_.trajectory.duration + 0.5);
 
-  if(impact_exit || timeout_exit || tracking_error_trip || stop_)
+  bool user_stop = stop_ || ctl.sequence_stop_requested_;
+
+  if(impact_exit || timeout_exit || tracking_error_trip || user_stop)
   {
     std::string exit_reason;
     auto append_reason = [&](const char * name) {
@@ -510,7 +524,7 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     if(position_contact) append_reason("PositionContact");
     if(tracking_error_trip) append_reason("TrackingErrorGuard");
     if(timeout_exit && !impact_exit) append_reason("DurationTimeout");
-    if(stop_) append_reason("UserStopButton");
+    if(user_stop) append_reason("UserStopButton");
 
     ctl.swing_exit_reason_ = exit_reason;
     ctl.impact_detected = (bertec_impact || lh_impact || position_contact);
@@ -577,11 +591,16 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
+  ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
 
-  if(bspline_task_)
+  ctl.reset_dynamic_dob(false);
+  bspline_.reset();
+  sampled_trajectory_.clear();
+
+  if(transform_task_)
   {
-    ctl.solver().removeTask(bspline_task_);
-    bspline_task_.reset();
+    ctl.solver().removeTask(transform_task_);
+    transform_task_.reset();
   }
   if(vector_orientation_task_)
   {
@@ -594,6 +613,9 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
     secondary_orientation_task_.reset();
   }
   ctl.bspline_active_ = false;
+  ctl.vector_orientation_active_weight_ = 0.0;
+  ctl.vector_orientation_error = 0.0;
+  ctl.set_sag_compensation_active(false);
   ctl.trajectories_executed++;
 
   if(ctl.peakTorqueConstraint)
@@ -643,31 +665,62 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   mc_rtc::log::info("[HammeringSwing] Tasks and constraints cleaned up cleanly (zero-snap handoff).");
 }
 
-double HammeringSwing::vector_error(const Eigen::Vector3d & va, const Eigen::Vector3d & vb) const
+void HammeringSwing::apply_arm_nullspace_gains(mc_control::fsm::Controller & ctl_)
 {
-  double cos_angle = va.dot(vb) / (va.norm() * vb.norm());
-  cos_angle = std::max(-1.0, std::min(1.0, cos_angle));
-  return std::acos(cos_angle);
-}
-
-Eigen::Vector3d HammeringSwing::bezier_vel_from_task(const std::shared_ptr<mc_tasks::BSplineTrajectoryTask> & task, double dt) const
-{
-  const auto & bezier = task->spline().get_bezier();
-  if(!bezier) return Eigen::Vector3d::Zero();
-  Eigen::Vector3d p_past = (*bezier)(total_time_elapsed_ - dt);
-  Eigen::Vector3d p_future = (*bezier)(total_time_elapsed_ + dt);
-  return (p_future - p_past) / (2.0 * dt);
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  const double w = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
+  const double k = ctl.params_.posture.arm_nullspace_stiffness;
+  const double d = ctl.params_.posture.arm_nullspace_damping;
+  if(w == last_arm_nullspace_weight_ && k == last_arm_nullspace_stiffness_ && d == last_arm_nullspace_damping_)
+  {
+    return;
+  }
+  auto posture = ctl.getPostureTask(ctl.robot().name());
+  if(!posture)
+  {
+    return;
+  }
+  Eigen::VectorXd dimW = posture->dimWeight();
+  if(last_arm_nullspace_weight_ < 0.0)
+  {
+    dimW.setOnes();
+  }
+  const auto & robot = ctl.robot();
+  const auto dofOffset = robot.mb().joint(0).dof();
+  std::vector<tasks::qp::JointGains> jgs;
+  jgs.reserve(mass_maximization_active_joints.size());
+  for(const auto & joint_name : mass_maximization_active_joints)
+  {
+    if(robot.hasJoint(joint_name))
+    {
+      const auto jIndex = static_cast<int>(robot.jointIndexByName(joint_name));
+      const auto & joint = robot.mb().joint(jIndex);
+      if(joint.dof() != 6)
+      {
+        const auto dofIndex = robot.mb().jointPosInDof(jIndex) - dofOffset;
+        dimW.segment(dofIndex, joint.dof()).setConstant(w);
+      }
+      jgs.emplace_back(joint_name, k, d);
+    }
+  }
+  posture->dimWeight(dimW);
+  posture->jointGains(ctl.solver(), jgs);
+  last_arm_nullspace_weight_ = w;
+  last_arm_nullspace_stiffness_ = k;
+  last_arm_nullspace_damping_ = d;
 }
 
 void HammeringSwing::add_logs(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   ctl.logger().addLogEntry("HammeringSwing_eval", this, [this]() {
-    return bspline_task_ ? bspline_task_->eval().norm() : 0.0;
+    return transform_task_ ? transform_task_->eval().norm() : 0.0;
   });
   ctl.logger().addLogEntry("HammeringSwing_time", this, [this]() {
     return total_time_elapsed_;
   });
+  // WS-2: log the vertical approach waypoint (zero when enable_vertical_approach == false)
+  ctl.logger().addLogEntry("bspline_approach_waypoint", this, [this]() { return approach_waypoint_; });
 }
 
 void HammeringSwing::rm_logs(mc_control::fsm::Controller & ctl_)
@@ -675,6 +728,7 @@ void HammeringSwing::rm_logs(mc_control::fsm::Controller & ctl_)
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   ctl.logger().removeLogEntry("HammeringSwing_eval");
   ctl.logger().removeLogEntry("HammeringSwing_time");
+  ctl.logger().removeLogEntry("bspline_approach_waypoint");
 }
 
 const double HammeringSwing::compute_effective_mass_with_mbc(

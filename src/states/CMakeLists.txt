@@ -1,5 +1,7 @@
 add_fsm_state_simple(HammeringInitial)
 add_fsm_state_simple(HammeringSwing)
 add_fsm_state_simple(HammeringRetract)
+add_fsm_state_simple(HammeringAlignProbe)
+add_fsm_state_simple(HammeringAlignMeasure)
 
 add_fsm_data_directory(data)

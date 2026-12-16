@@ -181,6 +181,7 @@ void HammeringRetract::configure(const mc_rtc::Configuration & /*config*/)
 void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  ctl.set_sag_compensation_active(false);
 
   total_time_elapsed_ = 0.0;
   settle_timer_ = 0.0;
@@ -367,6 +368,7 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
 bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  ctl.set_sag_compensation_active(false);
   double dt = ctl.solver().dt();
   total_time_elapsed_ += dt;
 
@@ -464,6 +466,41 @@ bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 
   if(reached_retract_)
   {
+    if(ctl.alignment_active_)
+    {
+      if(ctl.sequence_stop_requested_)
+      {
+        ctl.alignment_active_ = false;
+        output("STOP");
+        return true;
+      }
+      if(ctl.last_alignment_update_.converged)
+      {
+        ctl.alignment_active_ = false;
+        mc_rtc::log::success("[HammeringRetract] Alignment converged after {} tap(s) (auto_strike={}).",
+                             ctl.alignment_tap_index_, ctl.alignment_auto_strike_);
+        output(ctl.alignment_auto_strike_ ? "ALIGNED_STRIKE" : "STOP");
+        return true;
+      }
+      if(ctl.alignment_tap_index_ >= ctl.params_.alignment.max_probe_taps)
+      {
+        mc_rtc::log::warning("[HammeringRetract] Alignment reached max_probe_taps ({}). Stopping.",
+                             ctl.params_.alignment.max_probe_taps);
+        ctl.alignment_active_ = false;
+        output("STOP");
+        return true;
+      }
+      bool stable = (ctl.stabilizing_eval_norm < 0.25 && ctl.stabilizer_dcm_error_norm_ < 0.04 && ee_vel < 0.05);
+      settle_timer_ = stable ? (settle_timer_ + dt) : 0.0;
+      double hard_timeout = ctl.params_.retract.timeout + ctl.params_.retract.settle_duration + 2.0;
+      if(settle_timer_ >= ctl.params_.retract.settle_duration || total_time_elapsed_ >= hard_timeout)
+      {
+        output("NEXT_PROBE");
+        return true;
+      }
+      return false;
+    }
+
     bool more_hits = (!ctl.sequence_stop_requested_ && ctl.number_of_hits < ctl.params_.impact.max_hits);
     if(!more_hits)
     {
@@ -504,6 +541,7 @@ bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 void HammeringRetract::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  ctl.set_sag_compensation_active(false);
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
 
   if(left_arm_vel_task_)

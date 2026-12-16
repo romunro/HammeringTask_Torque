@@ -100,6 +100,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(hc.has("K")) hc("K", impulse.K);
     if(hc.has("infTorque")) hc("infTorque", impulse.infTorque);
     if(hc.has("filter_cutoff_frequency")) hc("filter_cutoff_frequency", impulse.filter_cutoff_frequency);
+    if(hc.has("enable_impulse_calculation")) hc("enable_impulse_calculation", impulse.enable_calculation);
   }
 
   auto load_peak_torque = [this](const mc_rtc::Configuration & pt) {
@@ -302,6 +303,12 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(ht.has("vector_orientation_task_stiffness")) ht("vector_orientation_task_stiffness", vector_orientation.stiffness);
     if(ht.has("vector_orientation_task_damping")) ht("vector_orientation_task_damping", vector_orientation.damping);
     else vector_orientation.damping = 2.0 * std::sqrt(vector_orientation.stiffness);
+    if(ht.has("vector_orientation_min_weight_ratio"))
+      ht("vector_orientation_min_weight_ratio", vector_orientation.min_weight_ratio);
+    if(ht.has("vector_orientation_weight_ramp_end_fraction"))
+      ht("vector_orientation_weight_ramp_end_fraction", vector_orientation.weight_ramp_end_fraction);
+    if(ht.has("vector_orientation_secondary_weight_ratio"))
+      ht("vector_orientation_secondary_weight_ratio", vector_orientation.secondary_weight_ratio);
 
     double rx = 0.0, ry = 0.0, rz = 0.0, tx = 1.0, ty = 1.0, tz = 1.0;
     if(ht.has("bspline_dimweight_rx")) ht("bspline_dimweight_rx", rx);
@@ -320,6 +327,10 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(ht.has("bspline_task_weight")) ht("bspline_task_weight", trajectory.weight);
     if(ht.has("bspline_waypoint_height")) ht("bspline_waypoint_height", trajectory.waypoint_height);
 
+    // WS-2: vertical approach waypoint (backward-compatible defaults when absent)
+    if(ht.has("approach_waypoint_height")) ht("approach_waypoint_height", trajectory.approach_waypoint_height);
+    if(ht.has("enable_vertical_approach")) ht("enable_vertical_approach", trajectory.enable_vertical_approach);
+
     if(ht.has("curve_constraints"))
     {
       auto cc = ht("curve_constraints");
@@ -329,6 +340,29 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
       if(cc.has("init_velocity")) cc("init_velocity", trajectory.init_velocity);
       else if(cc.has("magic_init_velocity")) cc("magic_init_velocity", trajectory.init_velocity);
     }
+  }
+
+  // WS-4 / WS-5: force-based center-finding alignment parameters (optional block)
+  if(gp.has("alignment"))
+  {
+    auto al = gp("alignment");
+    if(al.has("enable")) al("enable", alignment.enable);
+    if(al.has("probe_final_velocity_z")) al("probe_final_velocity_z", alignment.probe_final_velocity_z);
+    if(al.has("probe_duration")) al("probe_duration", alignment.probe_duration);
+    if(al.has("lh_contact_threshold")) al("lh_contact_threshold", alignment.lh_contact_threshold);
+    if(al.has("bertec_contact_threshold")) al("bertec_contact_threshold", alignment.bertec_contact_threshold);
+    if(al.has("baseline_window_ms")) al("baseline_window_ms", alignment.baseline_window_ms);
+    if(al.has("impulse_window_ms")) al("impulse_window_ms", alignment.impulse_window_ms);
+    if(al.has("learning_rate_xy")) al("learning_rate_xy", alignment.learning_rate_xy);
+    if(al.has("max_step_xy")) al("max_step_xy", alignment.max_step_xy);
+    if(al.has("max_total_correction_xy")) al("max_total_correction_xy", alignment.max_total_correction_xy);
+    if(al.has("convergence_tol_xy")) al("convergence_tol_xy", alignment.convergence_tol_xy);
+    if(al.has("convergence_moment_tol")) al("convergence_moment_tol", alignment.convergence_moment_tol);
+    if(al.has("max_probe_taps")) al("max_probe_taps", alignment.max_probe_taps);
+    if(al.has("sensor_mode")) al("sensor_mode", alignment.sensor_mode);
+    if(al.has("sim_nail_sensor_name")) al("sim_nail_sensor_name", alignment.sim_nail_sensor_name);
+    if(al.has("sim_target_offset")) al("sim_target_offset", alignment.sim_target_offset);
+    if(al.has("tangential_ratio_threshold")) al("tangential_ratio_threshold", alignment.tangential_ratio_threshold);
   }
 
   if(gp.has("mass_maximization"))
@@ -374,6 +408,21 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(rConf.has("v_plus_damping")) rConf("v_plus_damping", retract.v_plus_damping);
     if(rConf.has("v_plus_weight")) rConf("v_plus_weight", retract.v_plus_weight);
     if(rConf.has("v_plus_duration")) rConf("v_plus_duration", retract.v_plus_duration);
+  }
+
+  if(gp.has("sag_compensation"))
+  {
+    auto sc = gp("sag_compensation");
+    if(sc.has("enable")) sc("enable", sag_comp.enable);
+    if(sc.has("gain")) sc("gain", sag_comp.gain);
+    if(sc.has("filter_tau")) sc("filter_tau", sag_comp.filter_tau);
+    if(sc.has("max_offset_xy")) sc("max_offset_xy", sag_comp.max_offset_xy);
+    if(sc.has("max_offset_z")) sc("max_offset_z", sag_comp.max_offset_z);
+    if(sc.has("pre_impact_freeze_duration")) sc("pre_impact_freeze_duration", sag_comp.pre_impact_freeze_duration);
+    if(sc.has("kp")) sc("kp", sag_comp.kp);
+    if(sc.has("ki")) sc("ki", sag_comp.ki);
+    if(sc.has("vel_lead_time")) sc("vel_lead_time", sag_comp.vel_lead_time);
+    if(sc.has("dynamic_filter_tau")) sc("dynamic_filter_tau", sag_comp.dynamic_filter_tau);
   }
 }
 

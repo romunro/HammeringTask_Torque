@@ -71,6 +71,34 @@ struct TrajectoryParams
   Eigen::Vector3d final_velocity = {0, 0, -0.5};
   Eigen::Vector3d nail_target_position = {0.4, 0.4, 0.9};
   double effective_mass_maximization_weight = 0.0;
+
+  // WS-2: vertical straight-down approach segment above the target so that
+  // tangential velocity v_xy ~ 0 over the final approach_waypoint_height of descent,
+  // even when the swing starts from an arbitrary XY offset or contact happens early.
+  double approach_waypoint_height = 0.05;   // [m] vertical segment above nail target
+  bool enable_vertical_approach = true;     // false -> original single-waypoint behavior
+};
+
+// WS-4 / WS-5: force-based center-finding alignment parameters (see docs/hammer_alignment_plan.md Section 3.1A)
+struct AlignmentParams
+{
+  bool enable = false;                      // Keep false by default so standard hammering is unchanged
+  double probe_final_velocity_z = -0.18;    // [m/s] light tap speed
+  double probe_duration = 1.2;              // [s]
+  double lh_contact_threshold = 15.0;       // [N] LH detection threshold (above 3-sigma noise)
+  double bertec_contact_threshold = 15.0;   // [N] Bertec / Nail6DOF threshold
+  Eigen::Vector2d baseline_window_ms = {50.0, 10.0}; // [ms] pre-contact baseline [start_before, end_before]
+  double impulse_window_ms = 60.0;          // [ms] post-contact impulse integration window
+  double learning_rate_xy = 0.5;            // damped step size alpha in (0, 1]
+  double max_step_xy = 0.010;               // [m] per-tap XY clamp (10 mm)
+  double max_total_correction_xy = 0.040;   // [m] safety radius around initial guess (40 mm)
+  double convergence_tol_xy = 0.001;        // [m] stop when |delta_xy| < 1.0 mm
+  double convergence_moment_tol = 0.15;     // [Nm] head moment impulse/peak below threshold
+  int max_probe_taps = 8;                   // hard cap on alignment iterations
+  std::string sensor_mode = "fused";        // "fused" | "lh_only" | "nail_only"
+  std::string sim_nail_sensor_name = "NailForceSensor";
+  Eigen::Vector3d sim_target_offset = {0.0, 0.0, 0.0}; // [m] deliberate offset injected for MuJoCo test (WS-3/WS-6)
+  double tangential_ratio_threshold = 0.85;            // ||J_f_tangent|| / |J_f_normal| gate
 };
 
 struct VectorOrientationParams
@@ -78,6 +106,9 @@ struct VectorOrientationParams
   double weight = 200.0;
   double stiffness = 40.0;
   double damping = 12.0;
+  double min_weight_ratio = 0.05;          // Start swing at this fraction of weight (avoids t=0 wrist whip)
+  double weight_ramp_end_fraction = 0.70;  // Reach 100% weight by this fraction of swing duration (before descent)
+  double secondary_weight_ratio = 0.05;    // Keep secondary twist-prevention axis low weight vs primary nail-normal alignment
 };
 
 struct ImpulseParams
@@ -95,6 +126,7 @@ struct ImpulseParams
   double velocity_percentage = 0.7;
   bool infTorque = false;
   double filter_cutoff_frequency = 5.0;
+  bool enable_calculation = false;
 };
 
 struct JointFrictionParams
@@ -183,6 +215,23 @@ struct RetractParams
   double v_plus_duration = 0.20;   // Smooth cosine decay & handoff duration [s]
 };
 
+struct SagCompensationParams
+{
+  bool enable = true;
+  double gain = 0.8;                        // Fraction of (cmd - real) sag to compensate [0..1]
+  double filter_tau = 0.15;                 // Low-pass filter time constant [s]
+  double max_offset_xy = 0.020;             // Clamp XY compensation [m]
+  double max_offset_z = 0.025;              // Clamp Z compensation [m]
+  double pre_impact_freeze_duration = 0.08; // Go open-loop this long [s] before expected impact (>= 50ms impact + lag)
+
+  // Dynamic Disturbance Observer (DOB) lag compensation:
+  //   kp * (x_cmd - x_real) + integral(ki * (x_nom - x_real)) + vel_lead_time * v_nom
+  double kp = 0.95;                         // Proportional gain on (x_cmd - x_real) servo lag [0..1)
+  double ki = 1.5;                          // Integral gain on true tracking error (x_nom - x_real) [1/s]
+  double vel_lead_time = 0.020;             // Reference-velocity lead feedforward time constant [s]
+  double dynamic_filter_tau = 0.025;        // Low-pass filter time constant on dynamic DOB offset [s]
+};
+
 struct ControllerParams
 {
   std::string control_mode = "Position";
@@ -211,6 +260,8 @@ struct ControllerParams
   SafetyParams safety;
   FrictionParams friction;
   RetractParams retract;
+  AlignmentParams alignment;
+  SagCompensationParams sag_comp;
 
   void load(const mc_rtc::Configuration & config);
 };
