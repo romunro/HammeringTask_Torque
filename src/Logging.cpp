@@ -11,6 +11,10 @@ void HammeringTask_Torque::add_logs()
   });
   logger().addLogEntry("Sensors/LeftHandForceSensor/comp_force", this, [this]() { return lh_wrench_comp_.force(); });
   logger().addLogEntry("Sensors/LeftHandForceSensor/comp_couple", this, [this]() { return lh_wrench_comp_.couple(); });
+  logger().addLogEntry("Sensors/LeftHandForceSensor/world_force_on_nail", this,
+                       [this]() { return lh_wrench_world_on_nail_.force(); });
+  logger().addLogEntry("Sensors/LeftHandForceSensor/world_wrench_on_nail", this,
+                       [this]() { return lh_wrench_world_on_nail_; });
   logger().addLogEntry("Sensors/LeftHandForceSensor/inertial_force", this, [this]() { return lh_inertial_wrench_.force(); });
 
   logger().addLogEntry("Sensors/BertecForceSensor/connected", this, [this]() { return bertec_connected_ ? 1 : 0; });

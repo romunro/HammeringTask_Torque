@@ -239,6 +239,7 @@ public:
   bool alignment_auto_strike_ = false;
   int alignment_tap_index_ = 0;
   Eigen::Vector3d sim_true_nail_pos_ = Eigen::Vector3d::Zero();
+  Eigen::Vector2d pre_impact_tip_vel_xy_ = Eigen::Vector2d::Zero();
   hammer_alignment::AlignmentEstimate last_alignment_est_;
   hammer_alignment::AlignmentUpdateResult last_alignment_update_;
 
@@ -253,6 +254,7 @@ public:
   sva::ForceVecd lh_inertial_wrench_ = sva::ForceVecd::Zero();
   sva::ForceVecd lh_tare_offset_ = sva::ForceVecd::Zero();
   sva::ForceVecd lh_wrench_comp_ = sva::ForceVecd::Zero();
+  sva::ForceVecd lh_wrench_world_on_nail_ = sva::ForceVecd::Zero();
   bool lh_inertia_comp_enabled_ = true;
   bool debug_show_hammer_frames_ = false;
   void init_lh_downstream_bodies();

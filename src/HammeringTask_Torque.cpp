@@ -1172,6 +1172,7 @@ void HammeringTask_Torque::update_lh_compensated_wrench()
     lh_wrench_no_grav_ = sva::ForceVecd::Zero();
     lh_inertial_wrench_ = sva::ForceVecd::Zero();
     lh_wrench_comp_ = sva::ForceVecd::Zero();
+    lh_wrench_world_on_nail_ = sva::ForceVecd::Zero();
     return;
   }
 
@@ -1223,6 +1224,17 @@ void HammeringTask_Torque::update_lh_compensated_wrench()
   lh_wrench_no_grav_ = lh_wrench_raw_ + w_grav_S;
   lh_inertial_wrench_ = w_iner_S;
   lh_wrench_comp_ = lh_wrench_raw_ + w_grav_S + lh_inertial_wrench_ - lh_tare_offset_;
+
+  const auto & real_rob = realRobot();
+  const sva::PTransformd X_W_S =
+      (fs.parentBody() == "Larm_Link6" && real_rob.hasBody("Lhand_Link0_Plan2"))
+          ? real_rob.bodyPosW("Lhand_Link0_Plan2")
+          : (fs.X_p_f() * real_rob.bodyPosW(fs.parentBody()));
+  // Rotate from sensor frame to world frame and negate so sign matches force ON the nail/Bertec
+  // (fx < 0 in -X_world, fy < 0 in -Y_world, fz < 0 in -Z_world).
+  const Eigen::Matrix3d R_WS = X_W_S.rotation().transpose();
+  lh_wrench_world_on_nail_ =
+      sva::ForceVecd(-(R_WS * lh_wrench_comp_.couple()), -(R_WS * lh_wrench_comp_.force()));
 }
 
 void HammeringTask_Torque::tare_lh_force_sensor()

@@ -99,6 +99,7 @@ struct AlignmentParams
   std::string sim_nail_sensor_name = "NailForceSensor";
   Eigen::Vector3d sim_target_offset = {0.0, 0.0, 0.0}; // [m] deliberate offset injected for MuJoCo test (WS-3/WS-6)
   double tangential_ratio_threshold = 0.85;            // ||J_f_tangent|| / |J_f_normal| gate
+  double max_impact_lateral_vel = 0.05;               // [m/s] reject alignment tap if pre-impact |v_xy| exceeds this
 };
 
 struct VectorOrientationParams

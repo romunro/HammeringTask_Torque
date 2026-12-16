@@ -44,32 +44,15 @@ void ImpactWrenchAnalyzer::push(const WrenchSample &s)
   const bool allow_onset = !contact_onset_detected_ || ((s.t - contact_onset_time_) > 0.20);
   if (allow_onset)
   {
-    // For first few samples, establish baseline from initial readings
-    if (!contact_onset_detected_ && count_ <= 3)
+    if (count_ == 1)
     {
-      // Accumulate baseline from early samples (before any contact)
-      lh_baseline_at_onset_.force() += s.lh_wrench.force();
-      lh_baseline_at_onset_.couple() += s.lh_wrench.couple();
+      lh_baseline_at_onset_ = s.lh_wrench;
       if (s.nail_sensor_valid)
       {
-        nail_baseline_at_onset_.force() += s.nail_wrench.force();
-        nail_baseline_at_onset_.couple() += s.nail_wrench.couple();
+        nail_baseline_at_onset_ = s.nail_wrench;
       }
     }
-    else if (!contact_onset_detected_ && count_ == 4)
-    {
-      // Average the baseline
-      lh_baseline_at_onset_.force() /= 3.0;
-      lh_baseline_at_onset_.couple() /= 3.0;
-      if (nail_baseline_at_onset_.force().norm() > 1e-9 || nail_baseline_at_onset_.couple().norm() > 1e-9)
-      {
-        nail_baseline_at_onset_.force() /= 3.0;
-        nail_baseline_at_onset_.couple() /= 3.0;
-      }
-    }
-
-    // Check threshold crossing (only after we have a baseline)
-    if (count_ > 4)
+    else
     {
       double lh_force_delta = (s.lh_wrench.force() - lh_baseline_at_onset_.force()).norm();
       bool lh_threshold_crossed = (lh_force_delta >= 15.0);
@@ -89,6 +72,18 @@ void ImpactWrenchAnalyzer::push(const WrenchSample &s)
         X_W_head_at_onset_ = s.X_W_head;
         X_W_lh_sensor_at_onset_ = s.X_W_lh_sensor;
         X_W_nail_sensor_at_onset_ = s.X_W_nail_sensor;
+      }
+      else
+      {
+        // Smooth rolling pre-contact baseline so initial motion transients decay cleanly
+        constexpr double alpha = 0.05;
+        lh_baseline_at_onset_.force() = (1.0 - alpha) * lh_baseline_at_onset_.force() + alpha * s.lh_wrench.force();
+        lh_baseline_at_onset_.couple() = (1.0 - alpha) * lh_baseline_at_onset_.couple() + alpha * s.lh_wrench.couple();
+        if (s.nail_sensor_valid)
+        {
+          nail_baseline_at_onset_.force() = (1.0 - alpha) * nail_baseline_at_onset_.force() + alpha * s.nail_wrench.force();
+          nail_baseline_at_onset_.couple() = (1.0 - alpha) * nail_baseline_at_onset_.couple() + alpha * s.nail_wrench.couple();
+        }
       }
     }
   }
@@ -242,8 +237,9 @@ Eigen::Vector2d ImpactWrenchAnalyzer::computeLHErrorXY(const Eigen::Vector3d &J_
                                                        const sva::PTransformd &X_W_head, double min_force_threshold) const
 {
   // Lever-arm inversion: Δy_H = -J_{m,H,z}/J_{f,H,x}, Δz_H = +J_{m,H,y}/J_{f,H,x}
-  // Guard against divide-by-zero
-  if (std::abs(J_f_head.x()) < min_force_threshold)
+  // Guard against divide-by-zero and near-90deg orientation singularity
+  const double cos_tilt = -X_W_head.rotation()(0, 2);
+  if (std::abs(J_f_head.x()) < min_force_threshold || std::abs(cos_tilt) < 0.5)
   {
     return Eigen::Vector2d::Zero();
   }
@@ -323,6 +319,27 @@ AlignmentEstimate ImpactWrenchAnalyzer::compute(const AlignmentConfig &cfg) cons
   double detected_contact_z = X_W_head_at_onset_.translation().z();
   Eigen::Vector2d error_xy_nail = computeNailErrorXY(J_f_nail, J_m_nail, X_W_nail_sensor_at_onset_,
                                                       detected_contact_z, min_force_threshold);
+  // Subtract residual hammer-head tilt CoP bias on the 7 mm nail head (guarded against sin_tilt == 0 / cos_tilt < 0.5)
+  const Eigen::Vector3d n_head_world = X_W_head_at_onset_.rotation().row(0).transpose();
+  const double cos_tilt = -n_head_world.z();
+  if (std::abs(cos_tilt) < 0.5)
+  {
+    error_xy_nail.setZero();
+  }
+  else
+  {
+    const Eigen::Vector2d n_head_xy = n_head_world.head<2>();
+    const double sin_tilt = n_head_xy.norm();
+    if (sin_tilt > 1e-6)
+    {
+      constexpr double kNailRadius = 0.007;
+      constexpr double kTiltSatRad = 0.015;
+      const Eigen::Vector2d tilt_cop_bias =
+          (-kNailRadius * std::tanh(sin_tilt / kTiltSatRad)) * (n_head_xy / sin_tilt);
+      // error_xy_nail == -cop_world, so subtracting tilt_cop_bias from cop_world adds +tilt_cop_bias
+      error_xy_nail += tilt_cop_bias;
+    }
+  }
 
   // Step 5: Sensor fusion with stale fallback
   bool lh_valid = (std::abs(J_f_head.x()) > min_force_threshold);

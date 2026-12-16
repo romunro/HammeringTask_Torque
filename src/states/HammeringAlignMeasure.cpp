@@ -69,6 +69,22 @@ bool HammeringAlignMeasure::run(mc_control::fsm::Controller & ctl_)
 
   if(elapsed_ >= capture_duration_)
   {
+    const double pre_v_xy = ctl.pre_impact_tip_vel_xy_.norm();
+    if(pre_v_xy > ctl.params_.alignment.max_impact_lateral_vel)
+    {
+      ctl.last_alignment_est_ = hammer_alignment::AlignmentEstimate{};
+      ctl.last_alignment_update_ = hammer_alignment::AlignmentUpdateResult{};
+      ctl.alignment_tap_index_++;
+      mc_rtc::log::warning(
+          "[HammeringAlignMeasure] Tap {}/{} REJECTED by vx/vy gate: pre-impact |v_xy|={:.4f} m/s > max {:.4f} m/s "
+          "(vx={:+.4f}, vy={:+.4f}). Target unchanged.",
+          ctl.alignment_tap_index_, ctl.params_.alignment.max_probe_taps,
+          pre_v_xy, ctl.params_.alignment.max_impact_lateral_vel,
+          ctl.pre_impact_tip_vel_xy_.x(), ctl.pre_impact_tip_vel_xy_.y());
+      output("MEASURED");
+      return true;
+    }
+
     const auto cfg = ctl.build_alignment_config();
     ctl.last_alignment_est_ = ctl.wrench_analyzer_.compute(cfg);
     ctl.last_alignment_update_ = ctl.alignment_updater_.update(ctl.last_alignment_est_, cfg);

@@ -363,6 +363,7 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(al.has("sim_nail_sensor_name")) al("sim_nail_sensor_name", alignment.sim_nail_sensor_name);
     if(al.has("sim_target_offset")) al("sim_target_offset", alignment.sim_target_offset);
     if(al.has("tangential_ratio_threshold")) al("tangential_ratio_threshold", alignment.tangential_ratio_threshold);
+    if(al.has("max_impact_lateral_vel")) al("max_impact_lateral_vel", alignment.max_impact_lateral_vel);
   }
 
   if(gp.has("mass_maximization"))

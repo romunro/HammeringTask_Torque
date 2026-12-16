@@ -185,6 +185,7 @@ global_controller_params:
     sim_nail_sensor_name: "NailForceSensor"
     sim_target_offset: [0.0, 0.0, 0.0]
     tangential_ratio_threshold: 0.85
+    max_impact_lateral_vel: 0.05
   sag_compensation:
     enable: true
     gain: 0.8
