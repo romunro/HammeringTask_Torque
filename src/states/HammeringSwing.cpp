@@ -120,7 +120,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
 
   // Seed DOB offset from clamped static sag offset for zero step discontinuity at t=0
-  ctl.reset_dynamic_dob(true);
+  ctl.reset_tracking_feedback(true);
   ctl.nominal_bspline_pos_ = current_pos;
   ctl.control_target_pos_ = current_pos + ctl.dynamic_comp_offset_;
 
@@ -359,16 +359,14 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     const Eigen::Vector3d & v_nom = res[1];
     const Eigen::Vector3d & a_nom = res[2];
 
-    // 2. Compute DOB compensation offset from realRobot() lag (freezes pre-impact)
+    // 2. Compute outer-loop tracking feedback offset from realRobot() (freezes pre-impact)
     const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
-    const Eigen::Vector3d & dob_offset = ctl.update_dynamic_dob(x_nom, frame.position().translation(), v_nom, dt);
+    const Eigen::Vector3d & fb_offset = ctl.update_tracking_feedback(x_nom, v_nom, dt);
 
-    // 3. Feed separate control target (x_nom + dob_offset) to TransformTask
-    const Eigen::Vector3d x_ctrl = x_nom + dob_offset;
+    // 3. Feed separate control target (x_nom + fb_offset) to TransformTask
+    const Eigen::Vector3d x_ctrl = x_nom + fb_offset;
     transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
-    // Feedforward DOB velocity (world frame) so the QP target tracks x_nom + dco_dot, not just v_nom
-    transform_task_->targetVel(
-        sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom + ctl.dynamic_comp_vel()));
+    transform_task_->targetVel(sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom));
     Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
     refAcc.tail<3>() = frame.position().rotation() * a_nom;
     transform_task_->refAccel(refAcc);
@@ -593,7 +591,7 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
   ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
 
-  ctl.reset_dynamic_dob(false);
+  ctl.reset_tracking_feedback(false);
   bspline_.reset();
   sampled_trajectory_.clear();
 

@@ -269,10 +269,12 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
 
       const double vp_damping = std::max(1.0, ctl.params_.retract.v_plus_damping);
       // Primary: Cartesian K=0 velocity task guaranteeing vx=0, vy=0, omega=0, vz=+v_n+
-      // (TVM TransformFunction::updateVelocity() compares refVel_ directly in world-oriented frame).
+      // refVelB expects velocity in the Hammer_head body frame (R_BW * v_world).
       v_plus_cart_vel_world_ = pred.v_n_plus * ctl.nail_normal_vector_world_frame.normalized();
+      const Eigen::Vector3d v_plus_body =
+          ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation() * v_plus_cart_vel_world_;
       transform_task_->setGains(0.0, vp_damping);
-      transform_task_->refVelB(sva::MotionVecd(Eigen::Vector3d::Zero(), v_plus_cart_vel_world_));
+      transform_task_->refVelB(sva::MotionVecd(Eigen::Vector3d::Zero(), v_plus_body));
       ctl.solver().addTask(transform_task_);
       transform_task_added_ = true;
       ctl.retract_active_stiffness = 0.0;
@@ -390,8 +392,10 @@ bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
       {
         double tau = std::clamp(total_time_elapsed_ / T_vp, 0.0, 1.0);
         double alpha_vp = 0.5 * (1.0 + std::cos(M_PI * tau));
+        const Eigen::Vector3d v_plus_body =
+            ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation() * (alpha_vp * v_plus_cart_vel_world_);
         transform_task_->setGains(0.0, vp_damping);
-        transform_task_->refVelB(sva::MotionVecd(Eigen::Vector3d::Zero(), alpha_vp * v_plus_cart_vel_world_));
+        transform_task_->refVelB(sva::MotionVecd(Eigen::Vector3d::Zero(), v_plus_body));
         if(left_arm_vel_task_)
         {
           left_arm_vel_task_->refVel(alpha_vp * v_plus_ref_vel_);

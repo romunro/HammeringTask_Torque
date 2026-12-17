@@ -1409,37 +1409,38 @@ double HammeringTask_Torque::compute_vector_orientation_error() const
   return std::acos(std::clamp(target_dir.dot(actual_dir), -1.0, 1.0));
 }
 
-void HammeringTask_Torque::reset_dynamic_dob(bool seed_from_static)
+void HammeringTask_Torque::reset_tracking_feedback(bool seed_from_static)
 {
-  dob_integral_offset_.setZero();
-  dynamic_comp_vel_.setZero();
-  dynamic_comp_offset_ = (seed_from_static && params_.sag_comp.enable)
+  const bool seed = seed_from_static && params_.sag_comp.enable;
+  dob_integral_offset_ = (seed && params_.sag_comp.ki > 0.0)
+                             ? clamp_comp_offset(sag_comp_offset_,
+                                                 0.5 * params_.sag_comp.max_offset_xy,
+                                                 0.5 * params_.sag_comp.max_offset_z)
+                             : Eigen::Vector3d::Zero();
+  dynamic_comp_offset_ = seed
                              ? clamp_comp_offset(sag_comp_offset_,
                                                  params_.sag_comp.max_offset_xy,
                                                  params_.sag_comp.max_offset_z)
                              : Eigen::Vector3d::Zero();
 }
 
-const Eigen::Vector3d & HammeringTask_Torque::update_dynamic_dob(const Eigen::Vector3d & x_nom,
-                                                                 const Eigen::Vector3d & x_cmd,
-                                                                 const Eigen::Vector3d & v_nom,
-                                                                 double dt)
+const Eigen::Vector3d & HammeringTask_Torque::update_tracking_feedback(const Eigen::Vector3d & x_nom,
+                                                                       const Eigen::Vector3d & v_nom,
+                                                                       double dt)
 {
   if(!params_.sag_comp.enable)
   {
     dob_integral_offset_.setZero();
     dynamic_comp_offset_.setZero();
-    dynamic_comp_vel_.setZero();
     return dynamic_comp_offset_;
   }
   if(sag_comp_active_)
   {
-    const Eigen::Vector3d e_servo = x_cmd - hammer_tip_actual_position_vector_realrobot;
+    // Outer-loop real-robot tracking feedback (BaselineWalkingController pattern):
+    // drives x_real -> x_nom via PI feedback on e_nom = x_nom - x_real + open-loop velocity lead.
+    const Eigen::Vector3d e_nom = x_nom - hammer_tip_actual_position_vector_realrobot;
     if(params_.sag_comp.ki > 0.0)
     {
-      // Integrate TRUE nominal tracking error (x_nom - x_real), NOT e_servo:
-      // equilibrium is x_real == x_nom, cancelling QP droop + residual (1 - kp)*e_servo with zero windup.
-      const Eigen::Vector3d e_nom = x_nom - hammer_tip_actual_position_vector_realrobot;
       dob_integral_offset_ = clamp_comp_offset(
           dob_integral_offset_ + params_.sag_comp.ki * e_nom * dt,
           0.5 * params_.sag_comp.max_offset_xy,
@@ -1449,21 +1450,11 @@ const Eigen::Vector3d & HammeringTask_Torque::update_dynamic_dob(const Eigen::Ve
     {
       dob_integral_offset_.setZero();
     }
-    const Eigen::Vector3d raw = clamp_comp_offset(
-        params_.sag_comp.kp * e_servo + dob_integral_offset_ + params_.sag_comp.vel_lead_time * v_nom,
+    dynamic_comp_offset_ = clamp_comp_offset(
+        params_.sag_comp.kp * e_nom + dob_integral_offset_ + params_.sag_comp.vel_lead_time * v_nom,
         params_.sag_comp.max_offset_xy,
         params_.sag_comp.max_offset_z);
-    const double alpha = dt / (std::max(1e-3, params_.sag_comp.dynamic_filter_tau) + dt);
-    const Eigen::Vector3d prev = dynamic_comp_offset_;
-    dynamic_comp_offset_ += alpha * (raw - dynamic_comp_offset_);
-    // Analytical derivative of the 1st-order LPF: dco_dot feeds TransformTask targetVel to
-    // cancel the ~100 ms QP tracking lag (d/k = 40/400 s) that otherwise excites a 1.5 Hz limit cycle.
-    dynamic_comp_vel_ = ((dynamic_comp_offset_ - prev) / std::max(1e-6, dt)).cwiseMax(-0.25).cwiseMin(0.25);
   }
-  else
-  {
-    // Frozen pre-impact: hold dynamic_comp_offset_ at its last value and zero velocity feedforward
-    dynamic_comp_vel_.setZero();
-  }
+  // Frozen pre-impact (sag_comp_active_ == false): hold dynamic_comp_offset_ constant
   return dynamic_comp_offset_;
 }

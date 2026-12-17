@@ -267,9 +267,8 @@ public:
   bool sag_comp_active_ = true;
   Eigen::Vector3d sag_comp_offset_ = Eigen::Vector3d::Zero();
 
-  // Dynamic B-spline DOB lag compensation applied to TransformTask control target (logged for analysis)
+  // Outer-loop real-robot tracking feedback offset applied to TransformTask control target
   Eigen::Vector3d dynamic_comp_offset_ = Eigen::Vector3d::Zero();
-  Eigen::Vector3d dynamic_comp_vel_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d dob_integral_offset_ = Eigen::Vector3d::Zero();
   // Pure open-loop B-spline setpoint x_nom(t) and compensated QP control target x_nom(t) + dynamic_comp_offset_
   Eigen::Vector3d nominal_bspline_pos_ = Eigen::Vector3d::Zero();
@@ -283,10 +282,8 @@ public:
   Eigen::Matrix3d compute_swing_strike_orientation(const Eigen::Vector3d & n_world, Eigen::Vector3d & y_out_world) const;
   double compute_orientation_weight(double t_elapsed, double duration) const;
   double compute_vector_orientation_error() const;
-  void reset_dynamic_dob(bool seed_from_static);
-  const Eigen::Vector3d & dynamic_comp_vel() const { return dynamic_comp_vel_; }
-  const Eigen::Vector3d & update_dynamic_dob(const Eigen::Vector3d & x_nom,
-                                             const Eigen::Vector3d & x_cmd,
-                                             const Eigen::Vector3d & v_nom,
-                                             double dt);
+  void reset_tracking_feedback(bool seed_from_static);
+  const Eigen::Vector3d & update_tracking_feedback(const Eigen::Vector3d & x_nom,
+                                                   const Eigen::Vector3d & v_nom,
+                                                   double dt);
 };

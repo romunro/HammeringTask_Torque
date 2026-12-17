@@ -288,10 +288,10 @@ void HammeringTask_Torque::addToGUI()
       mc_rtc::log::info("[GUI] EE Tracker target reset to current hammer pose.");
     }),
     mc_rtc::gui::Button("Set Hitting Target [X, Y, Z] from Current Hammer Pose", [this]() {
-      // Save robot() (commanded frame) so open-loop BSpline reproduces the exact physical nail pose including sag offset
-      Eigen::Vector3d pos = this->robot().frame(params_.hammer_head_frame).position().translation();
+      // Save realRobot() so nail_target_position matches the physical nail pose without sag offset
+      Eigen::Vector3d pos = this->realRobot().frame(params_.hammer_head_frame).position().translation();
       params_.trajectory.nail_target_position = pos;
-      mc_rtc::log::success("[GUI] Updated Hitting Target [X, Y, Z] from current commanded hammer pose: [{:.4f}, {:.4f}, {:.4f}]",
+      mc_rtc::log::success("[GUI] Updated Hitting Target [X, Y, Z] from current real hammer pose: [{:.4f}, {:.4f}, {:.4f}]",
                            pos.x(), pos.y(), pos.z());
     }),
     mc_rtc::gui::Button("Move to Retract / Ready Spot Above Nail", [this]() {
@@ -737,41 +737,38 @@ void HammeringTask_Torque::addToGUI()
       })
   );
 
-  // 7. Disturbance Observer (DOB) Lag Compensation
-  this->gui()->addElement({"Hammering task", "DOB Compensation"},
-    mc_rtc::gui::Checkbox("Enable DOB Compensation",
+  // 7. Outer-Loop Tracking Feedback (Reference Correction)
+  this->gui()->addElement({"Hammering task", "Tracking Feedback"},
+    mc_rtc::gui::Checkbox("Enable Tracking Feedback",
       [this]() { return params_.sag_comp.enable; },
       [this]() {
         params_.sag_comp.enable = !params_.sag_comp.enable;
         if(!params_.sag_comp.enable) set_sag_compensation_active(false);
       }),
-    mc_rtc::gui::Label("DOB State", [this]() { return sag_comp_active_ ? "ACTIVE (closed-loop)" : "FROZEN (open-loop)"; }),
-    mc_rtc::gui::NumberInput("DOB Kp (Servo Lag)",
+    mc_rtc::gui::Label("Feedback State", [this]() { return sag_comp_active_ ? "ACTIVE (closed-loop)" : "FROZEN (open-loop)"; }),
+    mc_rtc::gui::NumberInput("Feedback Kp (Tracking)",
       [this]() { return params_.sag_comp.kp; },
-      [this](double v) { params_.sag_comp.kp = std::clamp(v, 0.0, 0.99); }),
-    mc_rtc::gui::NumberInput("DOB Ki (Tracking Integral)",
+      [this](double v) { params_.sag_comp.kp = std::clamp(v, 0.0, 3.0); }),
+    mc_rtc::gui::NumberInput("Feedback Ki (Integral)",
       [this]() { return params_.sag_comp.ki; },
       [this](double v) { params_.sag_comp.ki = std::clamp(v, 0.0, 10.0); }),
-    mc_rtc::gui::NumberInput("DOB Velocity Lead [s]",
+    mc_rtc::gui::NumberInput("Velocity Lead [s]",
       [this]() { return params_.sag_comp.vel_lead_time; },
       [this](double v) { params_.sag_comp.vel_lead_time = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("DOB Filter Tau [s]",
-      [this]() { return params_.sag_comp.dynamic_filter_tau; },
-      [this](double v) { params_.sag_comp.dynamic_filter_tau = std::max(1e-3, v); }),
-    mc_rtc::gui::NumberInput("DOB Pre-Impact Freeze [s]",
+    mc_rtc::gui::NumberInput("Pre-Impact Freeze [s]",
       [this]() { return params_.sag_comp.pre_impact_freeze_duration; },
       [this](double v) { params_.sag_comp.pre_impact_freeze_duration = std::clamp(v, 0.0, 0.5); }),
-    mc_rtc::gui::NumberInput("DOB Max Offset XY [m]",
+    mc_rtc::gui::NumberInput("Max Offset XY [m]",
       [this]() { return params_.sag_comp.max_offset_xy; },
       [this](double v) { params_.sag_comp.max_offset_xy = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("DOB Max Offset Z [m]",
+    mc_rtc::gui::NumberInput("Max Offset Z [m]",
       [this]() { return params_.sag_comp.max_offset_z; },
       [this](double v) { params_.sag_comp.max_offset_z = std::max(0.0, v); }),
-    mc_rtc::gui::ArrayLabel("Static DOB Offset [mm]", {"x", "y", "z"},
+    mc_rtc::gui::ArrayLabel("Static Sag Offset [mm]", {"x", "y", "z"},
       [this]() -> Eigen::Vector3d { return sag_comp_offset_ * 1e3; }),
-    mc_rtc::gui::ArrayLabel("Dynamic DOB Offset [mm]", {"x", "y", "z"},
+    mc_rtc::gui::ArrayLabel("Feedback Offset [mm]", {"x", "y", "z"},
       [this]() -> Eigen::Vector3d { return dynamic_comp_offset_ * 1e3; }),
-    mc_rtc::gui::ArrayLabel("DOB Integral Offset [mm]", {"x", "y", "z"},
+    mc_rtc::gui::ArrayLabel("Integral Offset [mm]", {"x", "y", "z"},
       [this]() -> Eigen::Vector3d { return dob_integral_offset_ * 1e3; })
   );
 

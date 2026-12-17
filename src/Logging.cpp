@@ -6,183 +6,182 @@ void HammeringTask_Torque::add_logs()
   // -------------------------------------------------------------------------
   // 1. Sensors tab (Force sensors, NailForceSensor, FloatingBase, MotorCurrent)
   // -------------------------------------------------------------------------
-  logger().addLogEntry("Sensors/LeftHandForceSensor/raw_force", this, [this]() {
+  logger().addLogEntry("Sensors_LeftHandForceSensor_raw_force", this, [this]() {
     return robot().forceSensor("LeftHandForceSensor").force();
   });
-  logger().addLogEntry("Sensors/LeftHandForceSensor/comp_force", this, [this]() { return lh_wrench_comp_.force(); });
-  logger().addLogEntry("Sensors/LeftHandForceSensor/comp_couple", this, [this]() { return lh_wrench_comp_.couple(); });
-  logger().addLogEntry("Sensors/LeftHandForceSensor/world_force_on_nail", this,
+  logger().addLogEntry("Sensors_LeftHandForceSensor_comp_force", this, [this]() { return lh_wrench_comp_.force(); });
+  logger().addLogEntry("Sensors_LeftHandForceSensor_comp_couple", this, [this]() { return lh_wrench_comp_.couple(); });
+  logger().addLogEntry("Sensors_LeftHandForceSensor_world_force_on_nail", this,
                        [this]() { return lh_wrench_world_on_nail_.force(); });
-  logger().addLogEntry("Sensors/LeftHandForceSensor/world_wrench_on_nail", this,
+  logger().addLogEntry("Sensors_LeftHandForceSensor_world_wrench_on_nail", this,
                        [this]() { return lh_wrench_world_on_nail_; });
-  logger().addLogEntry("Sensors/LeftHandForceSensor/inertial_force", this, [this]() { return lh_inertial_wrench_.force(); });
+  logger().addLogEntry("Sensors_LeftHandForceSensor_inertial_force", this, [this]() { return lh_inertial_wrench_.force(); });
 
-  logger().addLogEntry("Sensors/BertecForceSensor/connected", this, [this]() { return bertec_connected_ ? 1 : 0; });
-  logger().addLogEntry("Sensors/BertecForceSensor/wrench", this, [this]() { return bertec_wrench_; });
-  logger().addLogEntry("Sensors/BertecForceSensor/force", this, [this]() { return bertec_wrench_.force(); });
-  logger().addLogEntry("Sensors/BertecForceSensor/force_norm", this, [this]() { return bertec_wrench_.force().norm(); });
+  logger().addLogEntry("Sensors_BertecForceSensor_connected", this, [this]() { return bertec_connected_ ? 1 : 0; });
+  logger().addLogEntry("Sensors_BertecForceSensor_wrench", this, [this]() { return bertec_wrench_; });
+  logger().addLogEntry("Sensors_BertecForceSensor_force", this, [this]() { return bertec_wrench_.force(); });
+  logger().addLogEntry("Sensors_BertecForceSensor_force_norm", this, [this]() { return bertec_wrench_.force().norm(); });
 
-  logger().addLogEntry("Sensors/NailForceSensor/connected", this, [this]() { return sim_nail_sensor_connected_ ? 1 : 0; });
-  logger().addLogEntry("Sensors/NailForceSensor/wrench", this, [this]() { return sim_nail_wrench_; });
-  logger().addLogEntry("Sensors/NailForceSensor/force", this, [this]() { return sim_nail_wrench_.force(); });
-  logger().addLogEntry("Sensors/NailForceSensor/force_norm", this, [this]() { return sim_nail_wrench_.force().norm(); });
+  logger().addLogEntry("Sensors_NailForceSensor_connected", this, [this]() { return sim_nail_sensor_connected_ ? 1 : 0; });
+  logger().addLogEntry("Sensors_NailForceSensor_wrench", this, [this]() { return sim_nail_wrench_; });
+  logger().addLogEntry("Sensors_NailForceSensor_force", this, [this]() { return sim_nail_wrench_.force(); });
+  logger().addLogEntry("Sensors_NailForceSensor_force_norm", this, [this]() { return sim_nail_wrench_.force().norm(); });
 
-  logger().addLogEntry("Sensors/FloatingBase/position", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_position", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->position() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Sensors/FloatingBase/orientation", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_orientation", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->orientation() : Eigen::Quaterniond::Identity();
   });
-  logger().addLogEntry("Sensors/FloatingBase/linear_velocity", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_linear_velocity", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->linearVelocity() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Sensors/FloatingBase/angular_velocity", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_angular_velocity", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->angularVelocity() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Sensors/FloatingBase/linear_acceleration", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_linear_acceleration", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->linearAcceleration() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Sensors/FloatingBase/angular_acceleration", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_angular_acceleration", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->angularAcceleration() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Sensors/FloatingBase/observer_error_position", this, [this]() {
+  logger().addLogEntry("Sensors_FloatingBase_observer_error_position", this, [this]() {
     return floating_base_position_observer_error;
   });
 
   // -------------------------------------------------------------------------
   // 2. Hammer tab (Tip kinematics, B-spline, DOB, Impact, Alignment, Retract)
   // -------------------------------------------------------------------------
-  logger().addLogEntry("Hammer/tip_position", this, [this]() { return hammer_tip_actual_position_vector; });
-  logger().addLogEntry("Hammer/tip_position_real", this, [this]() { return hammer_tip_actual_position_vector_realrobot; });
-  logger().addLogEntry("Hammer/tip_velocity", this, [this]() { return hammer_tip_actual_velocity_vector; });
-  logger().addLogEntry("Hammer/tip_ref_velocity", this, [this]() { return hammer_tip_reference_velocity_vector; });
-  logger().addLogEntry("Hammer/tip_observer_error_position", this, [this]() { return hammer_tip_position_observer_error; });
-  logger().addLogEntry("Hammer/tip_hold_err_norm", this, [this]() {
+  logger().addLogEntry("Hammer_tip_position", this, [this]() { return hammer_tip_actual_position_vector; });
+  logger().addLogEntry("Hammer_tip_position_real", this, [this]() { return hammer_tip_actual_position_vector_realrobot; });
+  logger().addLogEntry("Hammer_tip_velocity", this, [this]() { return hammer_tip_actual_velocity_vector; });
+  logger().addLogEntry("Hammer_tip_ref_velocity", this, [this]() { return hammer_tip_reference_velocity_vector; });
+  logger().addLogEntry("Hammer_tip_observer_error_position", this, [this]() { return hammer_tip_position_observer_error; });
+  logger().addLogEntry("Hammer_tip_hold_err_norm", this, [this]() {
     return (hammer_tip_actual_position_vector - hammer_tip_actual_position_vector_realrobot).norm();
   });
 
-  logger().addLogEntry("Hammer/nominal_bspline_pos", this, [this]() { return nominal_bspline_pos_; });
-  logger().addLogEntry("Hammer/control_target_pos", this, [this]() { return control_target_pos_; });
-  logger().addLogEntry("Hammer/nominal_tracking_error", this, [this]() -> Eigen::Vector3d {
+  logger().addLogEntry("Hammer_nominal_bspline_pos", this, [this]() { return nominal_bspline_pos_; });
+  logger().addLogEntry("Hammer_control_target_pos", this, [this]() { return control_target_pos_; });
+  logger().addLogEntry("Hammer_nominal_tracking_error", this, [this]() -> Eigen::Vector3d {
     return bspline_active_ ? Eigen::Vector3d(hammer_tip_actual_position_vector_realrobot - nominal_bspline_pos_)
                            : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Hammer/nominal_tracking_error_xy_norm", this, [this]() -> double {
+  logger().addLogEntry("Hammer_nominal_tracking_error_xy_norm", this, [this]() -> double {
     if(!bspline_active_) return 0.0;
     const Eigen::Vector3d e = hammer_tip_actual_position_vector_realrobot - nominal_bspline_pos_;
     return std::hypot(e.x(), e.y());
   });
-  logger().addLogEntry("Hammer/qp_droop", this, [this]() -> Eigen::Vector3d {
+  logger().addLogEntry("Hammer_qp_droop", this, [this]() -> Eigen::Vector3d {
     return bspline_active_ ? Eigen::Vector3d(control_target_pos_ - hammer_tip_actual_position_vector)
                            : Eigen::Vector3d::Zero();
   });
 
-  logger().addLogEntry("Hammer/dob_active", this, [this]() { return sag_comp_active_ ? 1 : 0; });
-  logger().addLogEntry("Hammer/dob_static_offset", this, [this]() { return sag_comp_offset_; });
-  logger().addLogEntry("Hammer/dob_dynamic_offset", this, [this]() { return dynamic_comp_offset_; });
-  logger().addLogEntry("Hammer/dob_dynamic_vel", this, [this]() { return dynamic_comp_vel_; });
-  logger().addLogEntry("Hammer/dob_integral_offset", this, [this]() { return dob_integral_offset_; });
+  logger().addLogEntry("Hammer_dob_active", this, [this]() { return sag_comp_active_ ? 1 : 0; });
+  logger().addLogEntry("Hammer_dob_static_offset", this, [this]() { return sag_comp_offset_; });
+  logger().addLogEntry("Hammer_dob_dynamic_offset", this, [this]() { return dynamic_comp_offset_; });
+  logger().addLogEntry("Hammer_dob_integral_offset", this, [this]() { return dob_integral_offset_; });
 
-  logger().addLogEntry("Hammer/nail_target_position", this, [this]() { return params_.trajectory.nail_target_position; });
-  logger().addLogEntry("Hammer/sim_true_nail_pos", this, [this]() { return sim_true_nail_pos_; });
-  logger().addLogEntry("Hammer/swing_exit_reason", this, [this]() { return swing_exit_reason_; });
-  logger().addLogEntry("Hammer/completed_trajectories", this, [this]() { return trajectories_executed; });
-  logger().addLogEntry("Hammer/number_of_hits", this, [this]() { return number_of_hits; });
-  logger().addLogEntry("Hammer/last_bertec_impact_z", this, [this]() { return last_bertec_impact_z_; });
-  logger().addLogEntry("Hammer/bertec_triggered_last_hit", this, [this]() { return bertec_triggered_last_hit_ ? 1 : 0; });
-  logger().addLogEntry("Hammer/last_impact_lh_force_norm", this, [this]() { return last_impact_lh_force_norm_; });
-  logger().addLogEntry("Hammer/last_impact_lh_force", this, [this]() { return last_impact_lh_force_vec_; });
-  logger().addLogEntry("Hammer/last_impact_bertec_force_norm", this, [this]() { return last_impact_bertec_force_norm_; });
-  logger().addLogEntry("Hammer/last_impact_bertec_force", this, [this]() { return last_impact_bertec_force_vec_; });
+  logger().addLogEntry("Hammer_nail_target_position", this, [this]() { return params_.trajectory.nail_target_position; });
+  logger().addLogEntry("Hammer_sim_true_nail_pos", this, [this]() { return sim_true_nail_pos_; });
+  logger().addLogEntry("Hammer_swing_exit_reason", this, [this]() { return swing_exit_reason_; });
+  logger().addLogEntry("Hammer_completed_trajectories", this, [this]() { return trajectories_executed; });
+  logger().addLogEntry("Hammer_number_of_hits", this, [this]() { return number_of_hits; });
+  logger().addLogEntry("Hammer_last_bertec_impact_z", this, [this]() { return last_bertec_impact_z_; });
+  logger().addLogEntry("Hammer_bertec_triggered_last_hit", this, [this]() { return bertec_triggered_last_hit_ ? 1 : 0; });
+  logger().addLogEntry("Hammer_last_impact_lh_force_norm", this, [this]() { return last_impact_lh_force_norm_; });
+  logger().addLogEntry("Hammer_last_impact_lh_force", this, [this]() { return last_impact_lh_force_vec_; });
+  logger().addLogEntry("Hammer_last_impact_bertec_force_norm", this, [this]() { return last_impact_bertec_force_norm_; });
+  logger().addLogEntry("Hammer_last_impact_bertec_force", this, [this]() { return last_impact_bertec_force_vec_; });
 
-  logger().addLogEntry("Hammer/alignment_tap_index", this, [this]() { return alignment_tap_index_; });
-  logger().addLogEntry("Hammer/alignment_est_err_xy", this, [this]() { return last_alignment_est_.estimated_error_xy_world; });
-  logger().addLogEntry("Hammer/alignment_head_moment_impulse", this, [this]() { return last_alignment_est_.J_m_head; });
-  logger().addLogEntry("Hammer/alignment_tangential_ratio", this, [this]() { return last_alignment_est_.tangential_force_ratio; });
-  logger().addLogEntry("Hammer/alignment_lambda_xz_over_zz", this, [this]() { return last_alignment_est_.lambda_xz_over_zz; });
-  logger().addLogEntry("Hammer/alignment_lambda_yz_over_zz", this, [this]() { return last_alignment_est_.lambda_yz_over_zz; });
-  logger().addLogEntry("Hammer/alignment_J_f_xy_inertia_pred", this, [this]() { return last_alignment_est_.J_f_xy_inertia_pred; });
-  logger().addLogEntry("Hammer/alignment_J_f_xy_residual", this, [this]() { return last_alignment_est_.J_f_xy_residual; });
-  logger().addLogEntry("Hammer/alignment_converged", this, [this]() { return last_alignment_update_.converged ? 1 : 0; });
-  logger().addLogEntry("Hammer/alignment_sensor_source", this, [this]() { return last_alignment_est_.contact_source; });
-  logger().addLogEntry("Hammer/alignment_sim_true_err_xy", this, [this]() {
+  logger().addLogEntry("Hammer_alignment_tap_index", this, [this]() { return alignment_tap_index_; });
+  logger().addLogEntry("Hammer_alignment_est_err_xy", this, [this]() { return last_alignment_est_.estimated_error_xy_world; });
+  logger().addLogEntry("Hammer_alignment_head_moment_impulse", this, [this]() { return last_alignment_est_.J_m_head; });
+  logger().addLogEntry("Hammer_alignment_tangential_ratio", this, [this]() { return last_alignment_est_.tangential_force_ratio; });
+  logger().addLogEntry("Hammer_alignment_lambda_xz_over_zz", this, [this]() { return last_alignment_est_.lambda_xz_over_zz; });
+  logger().addLogEntry("Hammer_alignment_lambda_yz_over_zz", this, [this]() { return last_alignment_est_.lambda_yz_over_zz; });
+  logger().addLogEntry("Hammer_alignment_J_f_xy_inertia_pred", this, [this]() { return last_alignment_est_.J_f_xy_inertia_pred; });
+  logger().addLogEntry("Hammer_alignment_J_f_xy_residual", this, [this]() { return last_alignment_est_.J_f_xy_residual; });
+  logger().addLogEntry("Hammer_alignment_converged", this, [this]() { return last_alignment_update_.converged ? 1 : 0; });
+  logger().addLogEntry("Hammer_alignment_sensor_source", this, [this]() { return last_alignment_est_.contact_source; });
+  logger().addLogEntry("Hammer_alignment_sim_true_err_xy", this, [this]() {
     return sim_nail_bridge_.computeTrueErrorXY(params_.trajectory.nail_target_position, sim_true_nail_pos_);
   });
 
-  logger().addLogEntry("Hammer/retract_active_stiffness", this, [this]() { return retract_active_stiffness; });
-  logger().addLogEntry("Hammer/retract_active_damping", this, [this]() { return retract_active_damping; });
-  logger().addLogEntry("Hammer/retract_v_plus_vn_minus", this, [this]() { return retract_v_plus_vn_minus; });
-  logger().addLogEntry("Hammer/retract_v_plus_vn_plus", this, [this]() { return retract_v_plus_vn_plus; });
-  logger().addLogEntry("Hammer/retract_v_plus_active_scale", this, [this]() { return retract_v_plus_active_scale; });
+  logger().addLogEntry("Hammer_retract_active_stiffness", this, [this]() { return retract_active_stiffness; });
+  logger().addLogEntry("Hammer_retract_active_damping", this, [this]() { return retract_active_damping; });
+  logger().addLogEntry("Hammer_retract_v_plus_vn_minus", this, [this]() { return retract_v_plus_vn_minus; });
+  logger().addLogEntry("Hammer_retract_v_plus_vn_plus", this, [this]() { return retract_v_plus_vn_plus; });
+  logger().addLogEntry("Hammer_retract_v_plus_active_scale", this, [this]() { return retract_v_plus_active_scale; });
 
-  logger().addLogEntry("Hammer/max_arm_tracking_error", this, [this]() { return max_arm_tracking_error_; });
-  logger().addLogEntry("Hammer/max_arm_motor_current", this, [this]() { return max_arm_motor_current_; });
-  logger().addLogEntry("Hammer/friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
+  logger().addLogEntry("Hammer_max_arm_tracking_error", this, [this]() { return max_arm_tracking_error_; });
+  logger().addLogEntry("Hammer_max_arm_motor_current", this, [this]() { return max_arm_motor_current_; });
+  logger().addLogEntry("Hammer_friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
 
   // -------------------------------------------------------------------------
   // 3. Tasks tab (Hammering task, Effective Mass, Orientation, Posture, Stabilizer)
   // -------------------------------------------------------------------------
-  logger().addLogEntry("Tasks/Hammering/bspline_active", this, [this]() { return 100 * bspline_active_; });
-  logger().addLogEntry("Tasks/Hammering/effective_mass", this, [this]() { return effective_mass; });
-  logger().addLogEntry("Tasks/Hammering/effective_mass_derivative", this, [this]() { return effective_mass_d; });
-  logger().addLogEntry("Tasks/Hammering/projected_momentum", this, [this]() { return projected_momentum_of_hammer_tip; });
-  logger().addLogEntry("Tasks/Hammering/vector_orientation_error", this, [this]() { return vector_orientation_error; });
-  logger().addLogEntry("Tasks/Hammering/vector_orientation_active_weight", this, [this]() {
+  logger().addLogEntry("Tasks_Hammering_bspline_active", this, [this]() { return 100 * bspline_active_; });
+  logger().addLogEntry("Tasks_Hammering_effective_mass", this, [this]() { return effective_mass; });
+  logger().addLogEntry("Tasks_Hammering_effective_mass_derivative", this, [this]() { return effective_mass_d; });
+  logger().addLogEntry("Tasks_Hammering_projected_momentum", this, [this]() { return projected_momentum_of_hammer_tip; });
+  logger().addLogEntry("Tasks_Hammering_vector_orientation_error", this, [this]() { return vector_orientation_error; });
+  logger().addLogEntry("Tasks_Hammering_vector_orientation_active_weight", this, [this]() {
     return vector_orientation_active_weight_;
   });
-  logger().addLogEntry("Tasks/Hammering/ee_jog_active", this, [this]() { return ee_jog_enabled_ ? 1 : 0; });
-  logger().addLogEntry("Tasks/Hammering/ee_jog_hold_pose", this, [this]() { return ee_jog_hold_current_pose_ ? 1 : 0; });
-  logger().addLogEntry("Tasks/Hammering/initial_return_ramp_active", this, [this]() {
+  logger().addLogEntry("Tasks_Hammering_ee_jog_active", this, [this]() { return ee_jog_enabled_ ? 1 : 0; });
+  logger().addLogEntry("Tasks_Hammering_ee_jog_hold_pose", this, [this]() { return ee_jog_hold_current_pose_ ? 1 : 0; });
+  logger().addLogEntry("Tasks_Hammering_initial_return_ramp_active", this, [this]() {
     return initial_return_ramp_active_ ? 1 : 0;
   });
 
-  logger().addLogEntry("Tasks/Posture/weight", this, [this]() {
+  logger().addLogEntry("Tasks_Posture_weight", this, [this]() {
     auto p = getPostureTask(robot().name());
     return p ? p->weight() : 0.0;
   });
-  logger().addLogEntry("Tasks/Posture/stiffness", this, [this]() {
+  logger().addLogEntry("Tasks_Posture_stiffness", this, [this]() {
     auto p = getPostureTask(robot().name());
     return p ? p->stiffness() : 0.0;
   });
 
-  logger().addLogEntry("Tasks/Stabilizer/com_target", this, [this]() {
+  logger().addLogEntry("Tasks_Stabilizer_com_target", this, [this]() {
     return stabilizerTask ? stabilizerTask->targetCoM() : Eigen::Vector3d::Zero();
   });
-  logger().addLogEntry("Tasks/Stabilizer/speed_norm", this, [this]() { return stabilizing_speed_norm; });
-  logger().addLogEntry("Tasks/Stabilizer/eval_norm", this, [this]() { return stabilizing_eval_norm; });
-  logger().addLogEntry("Tasks/Stabilizer/dcm_error_norm", this, [this]() { return stabilizer_dcm_error_norm_; });
-  logger().addLogEntry("Tasks/Stabilizer/zmp_error_norm", this, [this]() { return stabilizer_zmp_error_norm_; });
+  logger().addLogEntry("Tasks_Stabilizer_speed_norm", this, [this]() { return stabilizing_speed_norm; });
+  logger().addLogEntry("Tasks_Stabilizer_eval_norm", this, [this]() { return stabilizing_eval_norm; });
+  logger().addLogEntry("Tasks_Stabilizer_dcm_error_norm", this, [this]() { return stabilizer_dcm_error_norm_; });
+  logger().addLogEntry("Tasks_Stabilizer_zmp_error_norm", this, [this]() { return stabilizer_zmp_error_norm_; });
 
   // -------------------------------------------------------------------------
   // 4. Constraints tab (PeakTorqueCBF summary + per-joint Constraints/Tasks/Sensors)
   // -------------------------------------------------------------------------
-  logger().addLogEntry("Constraints/PeakTorqueCBF/active", this, [this]() { return peak_torque_cbf_active; });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/worker_solve_ms", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_active", this, [this]() { return peak_torque_cbf_active; });
+  logger().addLogEntry("Constraints_PeakTorqueCBF_worker_solve_ms", this, [this]() {
     return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastSolveTimeMs() : 0.0;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/effective_horizon_ms", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_effective_horizon_ms", this, [this]() {
     return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastEffectiveHorizon() * 1000.0 : 0.0;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/omega_min", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_omega_min", this, [this]() {
     return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastOmegaMin() : 0.0;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/T_sim_0_ms", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_T_sim_0_ms", this, [this]() {
     return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->lastTSim0() * 1000.0 : 0.0;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/buffer_seq", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_buffer_seq", this, [this]() {
     return (peakTorqueConstraint && peak_torque_cbf_active) ? peakTorqueConstraint->updateSeq() : 0;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/gamma", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_gamma", this, [this]() {
     return (peakTorqueConstraint && peakTorqueConstraint->function())
                ? peakTorqueConstraint->function()->gamma()
                : params_.peak_torque.gamma;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/limit_multiplier", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_limit_multiplier", this, [this]() {
     return (peakTorqueConstraint && peakTorqueConstraint->function())
                ? peakTorqueConstraint->function()->limitMultiplier()
                : params_.peak_torque.torque_limit_multiplier;
   });
-  logger().addLogEntry("Constraints/PeakTorqueCBF/min_slack", this, [this]() {
+  logger().addLogEntry("Constraints_PeakTorqueCBF_min_slack", this, [this]() {
     if(peakTorqueConstraint && peak_torque_cbf_active && peakTorqueConstraint->function())
     {
       const auto & Jv = peakTorqueConstraint->jacobianV();
@@ -209,7 +208,7 @@ void HammeringTask_Torque::add_logs()
     int dofIndex_posture = dof - floatingBaseDofs;
 
     // Impulsive Torque Derivative Constraint Set
-    std::string p_imp_deriv = fmt::format("Constraints/ImpulsiveTorqueDerivative/{:02d}_{}", dof, jname);
+    std::string p_imp_deriv = fmt::format("Constraints_ImpulsiveTorqueDerivative_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_imp_deriv + "_actual", this, [this, dof]() {
       return (tau_imp_derivate_act.size() > dof) ? tau_imp_derivate_act(dof) : 0.0;
     });
@@ -227,7 +226,7 @@ void HammeringTask_Torque::add_logs()
     });
 
     // Impulsive Torque Constraint Set (signed values only; no redundant _abs duplicates)
-    std::string p_imp_tau = fmt::format("Constraints/ImpulsiveTorque/{:02d}_{}", dof, jname);
+    std::string p_imp_tau = fmt::format("Constraints_ImpulsiveTorque_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_imp_tau + "_actual", this, [this, dof]() {
       return (tau_imp_act.size() > dof) ? tau_imp_act(dof) : 0.0;
     });
@@ -259,7 +258,7 @@ void HammeringTask_Torque::add_logs()
     int actDof = dof - 6;
     if(actDof >= 0 && actDof < 35)
     {
-      std::string p_peak_tau = fmt::format("Constraints/PeakTorque/{:02d}_{}", actDof, jname);
+      std::string p_peak_tau = fmt::format("Constraints_PeakTorque_{:02d}_{}", actDof, jname);
       logger().addLogEntry(p_peak_tau + "_predicted", this, [this, actDof]() {
         if(peakTorqueConstraint && peak_torque_cbf_active)
         {
@@ -315,7 +314,7 @@ void HammeringTask_Torque::add_logs()
     }
 
     // Joint Torque / Velocity / Position Limits
-    std::string p_joint_tau = fmt::format("Constraints/JointTorque/{:02d}_{}", dof, jname);
+    std::string p_joint_tau = fmt::format("Constraints_JointTorque_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_joint_tau + "_actual", this, [this, jIndex]() {
       const auto & jt = robot().mbc().jointTorque;
       return (jt.size() > jIndex && !jt[jIndex].empty()) ? jt[jIndex][0] : 0.0;
@@ -327,7 +326,7 @@ void HammeringTask_Torque::add_logs()
       return (robot().tvmRobot().limits().tu.size() > dof) ? robot().tvmRobot().limits().tu(dof) : 0.0;
     });
 
-    std::string p_joint_vel = fmt::format("Constraints/JointVelocity/{:02d}_{}", dof, jname);
+    std::string p_joint_vel = fmt::format("Constraints_JointVelocity_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_joint_vel + "_actual", this, [this, dof]() {
       return (qdm.size() > dof) ? qdm(dof) : 0.0;
     });
@@ -342,7 +341,7 @@ void HammeringTask_Torque::add_logs()
       return (robot().tvmRobot().limits().vu.size() > dof) ? robot().tvmRobot().limits().vu(dof) : 0.0;
     });
 
-    std::string p_joint_pos = fmt::format("Constraints/JointPosition/{:02d}_{}", dof, jname);
+    std::string p_joint_pos = fmt::format("Constraints_JointPosition_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_joint_pos + "_actual", this, [this, jIndex]() {
       const auto & q = robot().mbc().q;
       return (q.size() > jIndex && !q[jIndex].empty()) ? q[jIndex][0] : 0.0;
@@ -357,7 +356,7 @@ void HammeringTask_Torque::add_logs()
     });
 
     // Posture Task per-joint weights
-    std::string p_posture = fmt::format("Tasks/Posture/{:02d}_{}", dof, jname);
+    std::string p_posture = fmt::format("Tasks_Posture_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_posture + "_weight", this, [this, dofIndex_posture]() {
       auto p = getPostureTask(robot().name());
       if(!p) return 0.0;
@@ -400,7 +399,7 @@ void HammeringTask_Torque::add_logs()
         break;
       }
     }
-    std::string p_friction = fmt::format("Hammer/JointFriction/{:02d}_{}", dof, jname);
+    std::string p_friction = fmt::format("Hammer_JointFriction_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_friction + "_sim", this, [this, refIdx]() {
       return (refIdx >= 0 && static_cast<size_t>(refIdx) < sim_friction_torques_.size())
                  ? sim_friction_torques_[static_cast<size_t>(refIdx)]
@@ -413,7 +412,7 @@ void HammeringTask_Torque::add_logs()
     });
 
     // Hardware Motor Current (Sensors tab)
-    std::string p_curr = fmt::format("Sensors/JointMotorCurrent/{:02d}_{}", dof, jname);
+    std::string p_curr = fmt::format("Sensors_JointMotorCurrent_{:02d}_{}", dof, jname);
     logger().addLogEntry(p_curr, this, [this, jname]() {
       return realRobot().jointHasJointSensor(jname) ? realRobot().jointJointSensor(jname).motorCurrent() : 0.0;
     });

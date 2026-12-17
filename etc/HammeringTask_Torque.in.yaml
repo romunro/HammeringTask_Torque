@@ -193,8 +193,8 @@ global_controller_params:
     max_offset_xy: 0.030
     max_offset_z: 0.035
     pre_impact_freeze_duration: 0.025
-    kp: 0.85
-    ki: 0.0
+    kp: 1.0
+    ki: 1.5
     vel_lead_time: 0.010
     dynamic_filter_tau: 0.035
   mass_maximization:
