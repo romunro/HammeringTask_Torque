@@ -573,11 +573,8 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
         ctl.bertec_connected_, ctl.sim_bertec_from_hand_,
         detected_z, ctl.params_.trajectory.nail_target_position.z());
 
-    if(ctl.impact_detected)
-    {
-      ctl.export_impact_prediction_data();
-    }
-
+    // Do not export /tmp/impact_prediction_data.json synchronously on impact:
+    // blocking disk I/O inside the 200 Hz RT loop caused 10-14 ms LoopDt overruns at retract onset.
     output("STOP");
     return true;
   }
