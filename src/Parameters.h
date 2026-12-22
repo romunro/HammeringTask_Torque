@@ -109,7 +109,7 @@ struct VectorOrientationParams
   double damping = 12.0;
   double min_weight_ratio = 0.05;          // Start swing at this fraction of weight (avoids t=0 wrist whip)
   double weight_ramp_end_fraction = 0.70;  // Reach 100% weight by this fraction of swing duration (before descent)
-  double secondary_weight_ratio = 0.05;    // Keep secondary twist-prevention axis low weight vs primary nail-normal alignment
+  double secondary_weight_ratio = 0.0;     // Disabled by default (0.0) so hammer yaw/twist is free for q*_impact alignment
 };
 
 struct ImpulseParams
@@ -218,18 +218,23 @@ struct RetractParams
 
 struct MobilityOptParams
 {
-  // Composite nullspace posture objective:
-  //   J(q) = -w_m * m_eff(q) + w_a * sin^2(theta_recoil(q)) + w_lim * J_lim(q)
-  double step_gain = 0.0;                 // alpha in q_target -= alpha * grad(J) * dt (0 = disabled during swing)
-  double w_m = 1.0;                       // Effective mass maximization weight [1/kg]
-  double w_a = 8.0;                       // Principal-axis alignment weight (sin^2 theta_recoil)
-  double w_lim = 2.0;                     // Joint-limit centering barrier weight
-  double wrist_margin_deg = 20.0;         // Soft-clamp margin [deg] on LWRP, LWRR, LWRY, LHDY
+  // v2 composite nullspace posture objective:
+  //   J_v2(q) = w_m * (Lambda^-1_nn)^2 + w_a * tan^2(theta_recoil) + w_lim * J_lim,v2(q) + w_reg * ||q_A - q_A,nom||^2
+  double step_gain = 0.0;                 // Idle pre-swing alignment gain (frozen during swing)
+  double w_m = 0.2;                       // Effective-mass weight on (Lambda^-1_nn)^2 [kg^2]
+  double w_a = 10.0;                      // Scale-invariant principal-axis alignment weight on tan^2(theta_recoil)
+  double w_lim = 0.5;                     // Joint-limit deadzone barrier weight
+  double w_reg = 0.10;                    // Branch-proximity regularization weight on ||q_A - q_A,nom||^2 [rad^-2]
+  int lim_barrier_power = 3;              // Barrier exponent p in {2, 3}
+  double wrist_margin_deg = 25.0;         // Deadzone barrier & soft-clamp margin [deg] on LWRP, LWRR, LWRY, LHDY
+  double arm_margin_deg = 15.0;           // Deadzone barrier margin [deg] on LSC, LSP, LSR, LSY, LEP
+  double torso_margin_deg = 10.0;         // Deadzone barrier margin [deg] if torso joints (WP, WY) are included
   double max_joint_vel = 0.4;             // Max posture target step velocity [rad/s]
-  double update_rate_hz = 25.0;           // Gradient & mobility evaluation rate [Hz] (20-50 Hz)
+  double update_rate_hz = 25.0;           // Background worker update rate [Hz] (5-50 Hz)
   bool include_torso_joints = false;      // Optionally include WP, WY alongside LSC..LHDY
-  double torso_margin_deg = 10.0;         // Extra margin [deg] if torso joints are included
+  bool use_impact_pose_posture = true;    // Pass q*_impact as static PostureTask ref in HammeringSwing (frozen during swing)
   double ellipsoid_scale = 0.25;          // Visualization scale s [m*kg] for mobility ellipsoid & arrows
+  double ellipsoid_max_radius = 0.20;     // Clamp max displayed visual semi-axis radius [m]
   bool show_ellipsoid = false;            // Initial toggle for Mobility Ellipsoid RViz/GUI debug visual
 };
 

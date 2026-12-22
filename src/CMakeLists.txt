@@ -5,6 +5,7 @@ set(controller_SRC
   GUI.cpp
   alignment/ImpactWrenchAnalyzer.cpp
   alignment/AlignmentUpdater.cpp
+  mobility/MobilityOptimizerWorker.cpp
 )
 
 set(controller_HDR
@@ -47,5 +48,8 @@ target_link_libraries(test_peak_torque_cbf PRIVATE ${PROJECT_NAME})
 
 add_executable(test_alignment_estimator ${CMAKE_CURRENT_SOURCE_DIR}/../tests/test_alignment_estimator.cpp)
 target_link_libraries(test_alignment_estimator PRIVATE ${PROJECT_NAME})
+
+add_executable(test_mobility_optimizer ${CMAKE_CURRENT_SOURCE_DIR}/../tests/test_mobility_optimizer.cpp)
+target_link_libraries(test_mobility_optimizer PRIVATE ${PROJECT_NAME})
 
 add_subdirectory(states)

@@ -384,12 +384,17 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(mo.has("w_m")) mo("w_m", mobility.w_m);
     if(mo.has("w_a")) mo("w_a", mobility.w_a);
     if(mo.has("w_lim")) mo("w_lim", mobility.w_lim);
+    if(mo.has("w_reg")) mo("w_reg", mobility.w_reg);
+    if(mo.has("lim_barrier_power")) mo("lim_barrier_power", mobility.lim_barrier_power);
     if(mo.has("wrist_margin_deg")) mo("wrist_margin_deg", mobility.wrist_margin_deg);
+    if(mo.has("arm_margin_deg")) mo("arm_margin_deg", mobility.arm_margin_deg);
+    if(mo.has("torso_margin_deg")) mo("torso_margin_deg", mobility.torso_margin_deg);
     if(mo.has("max_joint_vel")) mo("max_joint_vel", mobility.max_joint_vel);
     if(mo.has("update_rate_hz")) mo("update_rate_hz", mobility.update_rate_hz);
     if(mo.has("include_torso_joints")) mo("include_torso_joints", mobility.include_torso_joints);
-    if(mo.has("torso_margin_deg")) mo("torso_margin_deg", mobility.torso_margin_deg);
+    if(mo.has("use_impact_pose_posture")) mo("use_impact_pose_posture", mobility.use_impact_pose_posture);
     if(mo.has("ellipsoid_scale")) mo("ellipsoid_scale", mobility.ellipsoid_scale);
+    if(mo.has("ellipsoid_max_radius")) mo("ellipsoid_max_radius", mobility.ellipsoid_max_radius);
     if(mo.has("show_ellipsoid")) mo("show_ellipsoid", mobility.show_ellipsoid);
   }
 

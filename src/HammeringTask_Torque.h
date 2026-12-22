@@ -31,6 +31,7 @@
 #include "alignment/ImpactWrenchAnalyzer.h"
 #include "alignment/AlignmentUpdater.h"
 #include "alignment/SimNailSensor.h"
+#include "mobility/MobilityOptimizerWorker.h"
 
 typedef Eigen::Vector3d Point;
 typedef Point point_t;
@@ -64,33 +65,12 @@ public:
   Eigen::Matrix3d compute_hammer_mobility(const rbd::MultiBodyConfig & mbc);
   Eigen::Matrix3d compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc);
 
-  struct MobilityMetrics
-  {
-    Eigen::Matrix3d lambda_inv = Eigen::Matrix3d::Zero();
-    Eigen::Vector3d eigenvalues = Eigen::Vector3d::Zero();
-    Eigen::Matrix3d eigenvectors = Eigen::Matrix3d::Identity(); // columns u_k, det(U) = +1
-    Eigen::Vector3d recoil_dir = Eigen::Vector3d::Zero();       // Lambda^{-1} * n
-    double m_eff = 0.0;
-    double sin2_recoil = 0.0;
-    double recoil_angle_deg = 0.0;
-    double mob_xz_over_zz = 0.0;
-    double mob_yz_over_zz = 0.0;
-    double j_lim = 0.0;
-    double min_wrist_margin_deg = 0.0;
-    double objective = 0.0;
-  };
-
   std::vector<std::string> mobility_active_joints() const;
-  MobilityMetrics compute_mobility_metrics(const rbd::MultiBodyConfig & mbc,
-                                           const Eigen::Vector3d & n_world,
-                                           bool run_fk = false);
-  double compute_mobility_objective(const rbd::MultiBodyConfig & mbc,
-                                    const Eigen::Vector3d & n_world);
-  Eigen::VectorXd compute_mobility_objective_gradient(const rbd::MultiBodyConfig & mbc,
-                                                      const Eigen::Vector3d & n_world);
   void update_mobility_telemetry(double dt);
   void apply_mobility_posture_step(double dt, double step_gain_override = -1.0);
   void set_mobility_ellipsoid_visible(bool visible);
+  double compute_q_star_tracking_err_inf() const;
+  Eigen::VectorXd active_joints_q_actual() const;
 
   // 6-DOF End-Effector Tracker (Nail Finding)
   void enable_ee_jog(bool enable);
@@ -246,13 +226,24 @@ public:
   std::unique_ptr<rbd::ForwardDynamics> fd_;
   std::unique_ptr<rbd::Coriolis> coriolis_;
 
-  // Mobility ellipsoid telemetry & composite nullspace posture optimization state
+  // Mobility ellipsoid telemetry & dedicated-core v2 posture optimization worker
+  std::unique_ptr<MobilityOptimizerWorker> mobility_worker_;
   MobilityMetrics mobility_metrics_;
-  double mobility_telemetry_timer_ = 0.0;
-  double mobility_grad_timer_ = 0.0;
+  MobilityMetrics mobility_star_metrics_;
+  bool has_q_star_impact_ = false;
+  std::vector<std::vector<double>> q_star_impact_;
+  Eigen::VectorXd q_star_active_;
+  double mobility_star_pos_err_ = 0.0;
+  double mobility_star_ori_err_deg_ = 0.0;
+  double mobility_worker_solve_ms_ = 0.0;
+  uint64_t mobility_worker_seq_ = 0;
   Eigen::VectorXd cached_mobility_grad_;
   bool debug_show_mobility_ellipsoid_ = false;
   bool pre_swing_posture_align_enabled_ = false;
+
+  // RT wall-clock LoopDt telemetry [ms]
+  double loop_dt_ms_ = 0.0;
+  double loop_dt_max_ms_ = 0.0;
 
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;

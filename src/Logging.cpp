@@ -55,6 +55,12 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer_tip_position", this, [this]() { return hammer_tip_actual_position_vector; });
   logger().addLogEntry("Hammer_tip_position_real", this, [this]() { return hammer_tip_actual_position_vector_realrobot; });
   logger().addLogEntry("Hammer_tip_velocity", this, [this]() { return hammer_tip_actual_velocity_vector; });
+  logger().addLogEntry("Hammer_tip_velocity_xy", this, [this]() -> Eigen::Vector2d {
+    return hammer_tip_actual_velocity_vector.head<2>();
+  });
+  logger().addLogEntry("Hammer_tip_velocity_xy_norm", this, [this]() {
+    return hammer_tip_actual_velocity_vector.head<2>().norm();
+  });
   logger().addLogEntry("Hammer_tip_ref_velocity", this, [this]() { return hammer_tip_reference_velocity_vector; });
   logger().addLogEntry("Hammer_tip_observer_error_position", this, [this]() { return hammer_tip_position_observer_error; });
   logger().addLogEntry("Hammer_tip_hold_err_norm", this, [this]() {
@@ -112,15 +118,35 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer_max_arm_tracking_error", this, [this]() { return max_arm_tracking_error_; });
   logger().addLogEntry("Hammer_friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
 
-  // Mobility Ellipsoid & Alignment telemetry
+  // Mobility Ellipsoid & v2 Impact-Pose Alignment telemetry (Stages 1-3 verification)
   logger().addLogEntry("Hammer_mobility_m_eff", this, [this]() { return mobility_metrics_.m_eff; });
   logger().addLogEntry("Hammer_mobility_recoil_angle_deg", this, [this]() { return mobility_metrics_.recoil_angle_deg; });
   logger().addLogEntry("Hammer_mobility_sin2_recoil", this, [this]() { return mobility_metrics_.sin2_recoil; });
   logger().addLogEntry("Hammer_mobility_xz_over_zz", this, [this]() { return mobility_metrics_.mob_xz_over_zz; });
   logger().addLogEntry("Hammer_mobility_yz_over_zz", this, [this]() { return mobility_metrics_.mob_yz_over_zz; });
   logger().addLogEntry("Hammer_mobility_min_wrist_margin_deg", this, [this]() { return mobility_metrics_.min_wrist_margin_deg; });
+  logger().addLogEntry("Hammer_mobility_wrist_margin_LWRP_deg", this, [this]() { return mobility_metrics_.wrist_margins_deg[0]; });
+  logger().addLogEntry("Hammer_mobility_wrist_margin_LWRR_deg", this, [this]() { return mobility_metrics_.wrist_margins_deg[1]; });
+  logger().addLogEntry("Hammer_mobility_wrist_margin_LWRY_deg", this, [this]() { return mobility_metrics_.wrist_margins_deg[2]; });
+  logger().addLogEntry("Hammer_mobility_wrist_margin_LHDY_deg", this, [this]() { return mobility_metrics_.wrist_margins_deg[3]; });
   logger().addLogEntry("Hammer_mobility_objective", this, [this]() { return mobility_metrics_.objective; });
+  logger().addLogEntry("Hammer_mobility_j_lim", this, [this]() { return mobility_metrics_.j_lim; });
   logger().addLogEntry("Hammer_mobility_eigenvalues", this, [this]() { return mobility_metrics_.eigenvalues; });
+
+  logger().addLogEntry("Hammer_mobility_q_star_valid", this, [this]() { return has_q_star_impact_ ? 1 : 0; });
+  logger().addLogEntry("Hammer_mobility_q_star_active", this, [this]() -> const Eigen::VectorXd & { return q_star_active_; });
+  logger().addLogEntry("Hammer_mobility_q_actual_active", this, [this]() { return active_joints_q_actual(); });
+  logger().addLogEntry("Hammer_mobility_q_tracking_err_inf", this, [this]() { return compute_q_star_tracking_err_inf(); });
+  logger().addLogEntry("Hammer_mobility_m_eff_star", this, [this]() { return mobility_star_metrics_.m_eff; });
+  logger().addLogEntry("Hammer_mobility_recoil_angle_star_deg", this, [this]() { return mobility_star_metrics_.recoil_angle_deg; });
+  logger().addLogEntry("Hammer_mobility_min_wrist_margin_star_deg", this, [this]() { return mobility_star_metrics_.min_wrist_margin_deg; });
+  logger().addLogEntry("Hammer_mobility_objective_star", this, [this]() { return mobility_star_metrics_.objective; });
+  logger().addLogEntry("Hammer_mobility_star_pos_err", this, [this]() { return mobility_star_pos_err_; });
+  logger().addLogEntry("Hammer_mobility_star_ori_err_deg", this, [this]() { return mobility_star_ori_err_deg_; });
+  logger().addLogEntry("Hammer_mobility_worker_solve_ms", this, [this]() { return mobility_worker_solve_ms_; });
+  logger().addLogEntry("Hammer_mobility_worker_seq", this, [this]() { return mobility_worker_seq_; });
+  logger().addLogEntry("Hammer_loop_dt_ms", this, [this]() { return loop_dt_ms_; });
+  logger().addLogEntry("Hammer_loop_dt_max_ms", this, [this]() { return loop_dt_max_ms_; });
 
   // -------------------------------------------------------------------------
   // 3. Tasks tab (Hammering task, Effective Mass, Orientation, Posture, Stabilizer)

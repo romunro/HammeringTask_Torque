@@ -243,7 +243,7 @@ global_controller_params:
     vector_orientation_task_damping: 21.9
     vector_orientation_min_weight_ratio: 0.0025
     vector_orientation_weight_ramp_end_fraction: 0.40
-    vector_orientation_secondary_weight_ratio: 0.05
+    vector_orientation_secondary_weight_ratio: 0.0
     curve_constraints:
       final_velocity:
       - 0
@@ -283,15 +283,20 @@ global_controller_params:
     optimization_weight: 0.0
   mobility_optimization:
     step_gain: 0.0
-    w_m: 0.5
-    w_a: 20.0
-    w_lim: 2.0
-    wrist_margin_deg: 20.0
+    w_m: 0.2
+    w_a: 10.0
+    w_lim: 0.5
+    w_reg: 0.10
+    lim_barrier_power: 3
+    wrist_margin_deg: 25.0
+    arm_margin_deg: 15.0
+    torso_margin_deg: 10.0
     max_joint_vel: 0.4
     update_rate_hz: 25.0
     include_torso_joints: false
-    torso_margin_deg: 10.0
+    use_impact_pose_posture: true
     ellipsoid_scale: 0.25
+    ellipsoid_max_radius: 0.20
     show_ellipsoid: false
   stabilizer:
     torso:

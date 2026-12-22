@@ -97,12 +97,23 @@ void HammeringTask_Torque::addToGUI()
     mc_rtc::gui::NumberInput("Ellipsoid Scale [m*kg]",
       [this]() { return params_.mobility.ellipsoid_scale; },
       [this](double s) { params_.mobility.ellipsoid_scale = std::clamp(s, 0.02, 2.0); }),
+    mc_rtc::gui::NumberInput("Max Visual Radius [m]",
+      [this]() { return params_.mobility.ellipsoid_max_radius; },
+      [this](double r) { params_.mobility.ellipsoid_max_radius = std::clamp(r, 0.05, 0.60); }),
     mc_rtc::gui::Label("m_eff [kg]", [this]() { return mobility_metrics_.m_eff; }),
     mc_rtc::gui::Label("recoil_angle_deg", [this]() { return mobility_metrics_.recoil_angle_deg; }),
     mc_rtc::gui::Label("mob_xz_over_zz", [this]() { return mobility_metrics_.mob_xz_over_zz; }),
     mc_rtc::gui::Label("mob_yz_over_zz", [this]() { return mobility_metrics_.mob_yz_over_zz; }),
     mc_rtc::gui::Label("min_wrist_margin_deg", [this]() { return mobility_metrics_.min_wrist_margin_deg; }),
-    mc_rtc::gui::Label("Objective J(q)", [this]() { return mobility_metrics_.objective; })
+    mc_rtc::gui::Label("Objective J_v2(q)", [this]() { return mobility_metrics_.objective; }),
+    mc_rtc::gui::Label("q* m_eff [kg]", [this]() { return mobility_star_metrics_.m_eff; }),
+    mc_rtc::gui::Label("q* recoil_angle_deg", [this]() { return mobility_star_metrics_.recoil_angle_deg; }),
+    mc_rtc::gui::Label("q* min_wrist_margin_deg", [this]() { return mobility_star_metrics_.min_wrist_margin_deg; }),
+    mc_rtc::gui::Label("q* IK pos err [mm]", [this]() { return mobility_star_pos_err_ * 1000.0; }),
+    mc_rtc::gui::Label("Worker Solve [ms]", [this]() { return mobility_worker_solve_ms_; }),
+    mc_rtc::gui::Label("LoopDt / Max [ms]", [this]() {
+      return fmt::format("{:.2f} / {:.2f}", loop_dt_ms_, loop_dt_max_ms_);
+    })
   );
   if(params_.mobility.show_ellipsoid)
   {
@@ -626,28 +637,40 @@ void HammeringTask_Torque::addToGUI()
 
   // 5. Mass Maximization & Mobility Alignment configuration & telemetry
   this->gui()->addElement({"Hammering task", "Mass Maximization"},
+    mc_rtc::gui::Checkbox("Use q*_impact Posture Target in Swing",
+      [this]() { return params_.mobility.use_impact_pose_posture; },
+      [this]() { params_.mobility.use_impact_pose_posture = !params_.mobility.use_impact_pose_posture; }),
     mc_rtc::gui::Checkbox("Pre-Swing Posture Alignment (Idle)",
       [this]() { return pre_swing_posture_align_enabled_; },
       [this]() { pre_swing_posture_align_enabled_ = !pre_swing_posture_align_enabled_; }),
-    mc_rtc::gui::NumberInput("Step Gain alpha",
+    mc_rtc::gui::NumberInput("Step Gain alpha (Idle)",
       [this]() { return params_.mobility.step_gain; },
       [this](double w) { params_.mobility.step_gain = std::max(0.0, w); }),
-    mc_rtc::gui::NumberInput("Weight w_m (Effective Mass)",
+    mc_rtc::gui::NumberInput("Weight w_m ((Lambda^-1_nn)^2)",
       [this]() { return params_.mobility.w_m; },
       [this](double w) { params_.mobility.w_m = std::max(0.0, w); }),
-    mc_rtc::gui::NumberInput("Weight w_a (Recoil Alignment)",
+    mc_rtc::gui::NumberInput("Weight w_a (tan^2 recoil)",
       [this]() { return params_.mobility.w_a; },
       [this](double w) { params_.mobility.w_a = std::max(0.0, w); }),
-    mc_rtc::gui::NumberInput("Weight w_lim (Joint-Limit Centering)",
+    mc_rtc::gui::NumberInput("Weight w_lim (Deadzone Barrier)",
       [this]() { return params_.mobility.w_lim; },
       [this](double w) { params_.mobility.w_lim = std::max(0.0, w); }),
+    mc_rtc::gui::NumberInput("Weight w_reg (Branch Regularization)",
+      [this]() { return params_.mobility.w_reg; },
+      [this](double w) { params_.mobility.w_reg = std::max(0.0, w); }),
+    mc_rtc::gui::NumberInput("Barrier Power p (2 or 3)",
+      [this]() { return static_cast<double>(params_.mobility.lim_barrier_power); },
+      [this](double v) { params_.mobility.lim_barrier_power = (v >= 2.5) ? 3 : 2; }),
     mc_rtc::gui::NumberInput("Wrist Margin [deg]",
       [this]() { return params_.mobility.wrist_margin_deg; },
       [this](double v) { params_.mobility.wrist_margin_deg = std::clamp(v, 0.0, 45.0); }),
+    mc_rtc::gui::NumberInput("Arm Margin [deg]",
+      [this]() { return params_.mobility.arm_margin_deg; },
+      [this](double v) { params_.mobility.arm_margin_deg = std::clamp(v, 0.0, 45.0); }),
     mc_rtc::gui::NumberInput("Max Joint Step Vel [rad/s]",
       [this]() { return params_.mobility.max_joint_vel; },
       [this](double v) { params_.mobility.max_joint_vel = std::clamp(v, 0.02, 2.0); }),
-    mc_rtc::gui::NumberInput("Gradient Update Rate [Hz]",
+    mc_rtc::gui::NumberInput("Worker Update Rate [Hz]",
       [this]() { return params_.mobility.update_rate_hz; },
       [this](double v) { params_.mobility.update_rate_hz = std::clamp(v, 5.0, 50.0); }),
     mc_rtc::gui::Checkbox("Include Torso Joints (WP, WY)",
@@ -668,7 +691,12 @@ void HammeringTask_Torque::addToGUI()
     mc_rtc::gui::Label("Mobility m_eff [kg]", [this]() { return mobility_metrics_.m_eff; }),
     mc_rtc::gui::Label("Recoil Angle [deg]", [this]() { return mobility_metrics_.recoil_angle_deg; }),
     mc_rtc::gui::Label("Min Wrist Margin [deg]", [this]() { return mobility_metrics_.min_wrist_margin_deg; }),
-    mc_rtc::gui::Label("Objective J(q)", [this]() { return mobility_metrics_.objective; }),
+    mc_rtc::gui::Label("Objective J_v2(q)", [this]() { return mobility_metrics_.objective; }),
+    mc_rtc::gui::Label("q* Valid", [this]() { return has_q_star_impact_ ? "YES" : "NO"; }),
+    mc_rtc::gui::Label("q* m_eff [kg]", [this]() { return mobility_star_metrics_.m_eff; }),
+    mc_rtc::gui::Label("q* Recoil Angle [deg]", [this]() { return mobility_star_metrics_.recoil_angle_deg; }),
+    mc_rtc::gui::Label("q* Min Wrist Margin [deg]", [this]() { return mobility_star_metrics_.min_wrist_margin_deg; }),
+    mc_rtc::gui::Label("q* Tracking Err Inf [rad]", [this]() { return compute_q_star_tracking_err_inf(); }),
     mc_rtc::gui::Label("Effective Mass [kg]", [this]() { return effective_mass; }),
     mc_rtc::gui::Label("Effective Mass Derivative [kg/s]", [this]() { return effective_mass_d; }),
     mc_rtc::gui::Label("Projected Momentum [kg.m/s]", [this]() { return projected_momentum_of_hammer_tip; })
@@ -886,8 +914,11 @@ void HammeringTask_Torque::set_mobility_ellipsoid_visible(bool visible)
     return;
   }
 
-  // Refresh immediately so visuals are valid on the very first frame
-  mobility_metrics_ = compute_mobility_metrics(robot().mbc(), nail_normal_vector_world_frame, false);
+  // Latest metrics are already maintained asynchronously by mobility_worker_
+  if(mobility_worker_)
+  {
+    mobility_metrics_ = mobility_worker_->latestOutput().current_metrics;
+  }
 
   auto make_thin_arrow = [](const mc_rtc::gui::Color & col) {
     mc_rtc::gui::ArrowConfig cfg(col);
@@ -911,10 +942,18 @@ void HammeringTask_Torque::set_mobility_ellipsoid_visible(bool visible)
   const auto axis1_cfg = make_thin_arrow(mc_rtc::gui::Color(0.25, 0.90, 0.30));
   const auto axis2_cfg = make_thin_arrow(mc_rtc::gui::Color(0.25, 0.85, 0.95));
 
+  // Effective visual scale: clamp max displayed semi-axis radius so high anisotropy never obscures the scene
+  auto effective_vis_scale = [this]() -> double {
+    const double lambda_max = std::max(1e-6, mobility_metrics_.eigenvalues.maxCoeff());
+    return std::min(params_.mobility.ellipsoid_scale, params_.mobility.ellipsoid_max_radius / lambda_max);
+  };
+
   this->gui()->addElement(cat,
+    // mc_rtc_rviz_panel maps Ellipsoid size directly to Marker::SPHERE scale (diameters),
+    // so pass 2 * s_eff * lambdas so the recoil & principal axis arrows sit cleanly on the ellipsoid surface.
     mc_rtc::gui::Ellipsoid("Mobility Ellipsoid",
-      [this]() -> Eigen::Vector3d {
-        return mobility_metrics_.eigenvalues.cwiseMax(1e-4) * params_.mobility.ellipsoid_scale;
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
+        return 2.0 * effective_vis_scale() * mobility_metrics_.eigenvalues.cwiseMax(1e-4);
       },
       [this]() -> sva::PTransformd {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
@@ -946,41 +985,41 @@ void HammeringTask_Torque::set_mobility_ellipsoid_visible(bool visible)
       [this]() -> Eigen::Vector3d {
         return this->robot().frame(params_.hammer_head_frame).position().translation();
       },
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        return p + params_.mobility.ellipsoid_scale * mobility_metrics_.recoil_dir;
+        return p + effective_vis_scale() * mobility_metrics_.recoil_dir;
       }),
     mc_rtc::gui::Arrow("Principal Axis 1", axis0_cfg,
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(0) * mobility_metrics_.eigenvectors.col(0);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(0) * mobility_metrics_.eigenvectors.col(0);
         return p - d;
       },
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(0) * mobility_metrics_.eigenvectors.col(0);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(0) * mobility_metrics_.eigenvectors.col(0);
         return p + d;
       }),
     mc_rtc::gui::Arrow("Principal Axis 2", axis1_cfg,
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(1) * mobility_metrics_.eigenvectors.col(1);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(1) * mobility_metrics_.eigenvectors.col(1);
         return p - d;
       },
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(1) * mobility_metrics_.eigenvectors.col(1);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(1) * mobility_metrics_.eigenvectors.col(1);
         return p + d;
       }),
     mc_rtc::gui::Arrow("Principal Axis 3", axis2_cfg,
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(2) * mobility_metrics_.eigenvectors.col(2);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(2) * mobility_metrics_.eigenvectors.col(2);
         return p - d;
       },
-      [this]() -> Eigen::Vector3d {
+      [this, effective_vis_scale]() -> Eigen::Vector3d {
         const Eigen::Vector3d p = this->robot().frame(params_.hammer_head_frame).position().translation();
-        const Eigen::Vector3d d = params_.mobility.ellipsoid_scale * mobility_metrics_.eigenvalues(2) * mobility_metrics_.eigenvectors.col(2);
+        const Eigen::Vector3d d = effective_vis_scale() * mobility_metrics_.eigenvalues(2) * mobility_metrics_.eigenvectors.col(2);
         return p + d;
       })
   );

@@ -41,6 +41,12 @@ private:
   double last_arm_nullspace_damping_ = -1.0;
   bool last_include_torso_joints_ = false;
 
+  // Smooth C1 cosine ramp from q_start -> q*_impact (completes before final vertical descent)
+  bool posture_ramp_active_ = false;
+  double posture_ramp_duration_ = 0.0;
+  std::vector<std::vector<double>> posture_q_start_;
+  std::vector<std::vector<double>> posture_q_target_;
+
   // Peak sensor readings tracked during downswing for impact reporting
   Eigen::Vector3d peak_lh_force_vec_ = Eigen::Vector3d::Zero();
   double peak_lh_force_norm_ = 0.0;

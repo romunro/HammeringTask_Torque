@@ -136,9 +136,44 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   ctl.bspline_active_ = true;
 
   // 2. Posture regularization: keep full posture weights on legs & torso for LIPM balance,
-  // and relax ONLY left-arm joints in the nullspace using dimWeight
+  // and relax ONLY left-arm joints in the nullspace using dimWeight.
+  // If worker-solved q*_impact is ready and enabled, smoothly C1-ramp PostureTask from q_start
+  // to q*_impact over the first weight_ramp_end_fraction (70%) of the swing so there is zero
+  // initial wrist whip, then hold q*_impact completely static/frozen during final vertical descent.
   last_arm_nullspace_weight_ = -1.0;
+  posture_ramp_active_ = false;
   apply_arm_nullspace_gains(ctl_);
+  if(ctl.params_.mobility.use_impact_pose_posture && ctl.has_q_star_impact_
+     && ctl.q_star_impact_.size() == ctl.robot().mbc().q.size())
+  {
+    auto posture = ctl.getPostureTask(ctl.robot().name());
+    if(posture)
+    {
+      posture_q_start_ = ctl.robot().mbc().q;
+      posture_q_target_ = posture_q_start_;
+      for(const auto & jname : ctl.mobility_active_joints())
+      {
+        if(!ctl.robot().hasJoint(jname)) continue;
+        const unsigned int jIdx = ctl.robot().jointIndexByName(jname);
+        if(posture_q_target_[jIdx].size() == 1 && ctl.q_star_impact_[jIdx].size() == 1)
+        {
+          posture_q_target_[jIdx][0] = ctl.q_star_impact_[jIdx][0];
+        }
+      }
+      posture->posture(posture_q_start_);
+      const double frac = std::clamp(ctl.params_.vector_orientation.weight_ramp_end_fraction, 0.2, 0.85);
+      posture_ramp_duration_ = std::max(0.2, frac * ctl.params_.trajectory.duration);
+      posture_ramp_active_ = true;
+      mc_rtc::log::info(
+          "[HammeringSwing] Smoothly ramping PostureTask to q*_impact over {:.2f}s "
+          "(m_eff*={:.2f} kg, recoil*={:.1f} deg, min_wrist_margin*={:.1f} deg, IK_pos_err={:.2f} mm).",
+          posture_ramp_duration_,
+          ctl.mobility_star_metrics_.m_eff,
+          ctl.mobility_star_metrics_.recoil_angle_deg,
+          ctl.mobility_star_metrics_.min_wrist_margin_deg,
+          ctl.mobility_star_pos_err_ * 1000.0);
+    }
+  }
 
   // 3. Vector orientation tasks (start at low weight, ramp smoothly to full weight before descent):
   //    (a) Primary: align hammer striking face normal (+X_body) with -nail_normal (-Z_world)
@@ -153,20 +188,28 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   vector_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(vector_orientation_task_);
 
-  //    (b) Secondary: keep hammer pointing-out axis (+Y_body) aligned with pre-swing horizontal heading
-  //        so the hammer cannot twist sideways around the striking axis during the swing
-  secondary_orientation_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
-      ctl.robot().frame(ctl.params_.hammer_head_frame),
-      ctl.secondary_axis_in_hammerhead_frame);
-  secondary_orientation_task_->name("HammerSecondaryAxisOrientation");
-  secondary_orientation_task_->targetVector(y_out_world);
-  secondary_orientation_task_->weight(ctl.params_.vector_orientation.secondary_weight_ratio * init_ori_weight);
-  secondary_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
-  secondary_orientation_task_->damping(ctl.params_.vector_orientation.damping);
-  ctl.solver().addTask(secondary_orientation_task_);
-  mc_rtc::log::info(
-      "[HammeringSwing] Secondary axis orientation target (pointing out): [{:.3f}, {:.3f}, {:.3f}]",
-      y_out_world.x(), y_out_world.y(), y_out_world.z());
+  //    (b) Secondary yaw/heading constraint: disabled when secondary_weight_ratio <= 0 so the
+  //        wrist twist DOF is free to achieve q*_impact without fighting PostureTask.
+  if(ctl.params_.vector_orientation.secondary_weight_ratio > 1e-6)
+  {
+    secondary_orientation_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
+        ctl.robot().frame(ctl.params_.hammer_head_frame),
+        ctl.secondary_axis_in_hammerhead_frame);
+    secondary_orientation_task_->name("HammerSecondaryAxisOrientation");
+    secondary_orientation_task_->targetVector(y_out_world);
+    secondary_orientation_task_->weight(ctl.params_.vector_orientation.secondary_weight_ratio * init_ori_weight);
+    secondary_orientation_task_->stiffness(ctl.params_.vector_orientation.stiffness);
+    secondary_orientation_task_->damping(ctl.params_.vector_orientation.damping);
+    ctl.solver().addTask(secondary_orientation_task_);
+    mc_rtc::log::info(
+        "[HammeringSwing] Secondary axis orientation target (pointing out): [{:.3f}, {:.3f}, {:.3f}]",
+        y_out_world.x(), y_out_world.y(), y_out_world.z());
+  }
+  else
+  {
+    secondary_orientation_task_.reset();
+    mc_rtc::log::info("[HammeringSwing] Secondary yaw/heading orientation constraint DISABLED (free twist for q*_impact).");
+  }
 
   // 4. Impulse / Peak torque CBF constraint instantiation
   if(ctl.params_.peak_torque.enable)
@@ -408,10 +451,36 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
 
   ctl.vector_orientation_error = ctl.compute_vector_orientation_error();
 
-  // ------------------------- Composite Mobility Alignment & Effective Mass Optimization ---------
-  // Runs finite-difference gradient of J(q) = -w_m * m_eff + w_a * sin^2(theta_recoil) + w_lim * J_lim
-  // at params_.mobility.update_rate_hz (20-50 Hz) with smooth >= 20 deg wrist-margin soft-clamping.
-  ctl.apply_mobility_posture_step(dt);
+  // Smooth C1 cosine ramp from q_start -> q*_impact (completes before final vertical descent,
+  // then remains 100% static/frozen at q*_impact through impact; worker updates stay frozen).
+  if(posture_ramp_active_)
+  {
+    auto posture = ctl.getPostureTask(ctl.robot().name());
+    if(posture)
+    {
+      if(total_time_elapsed_ < posture_ramp_duration_)
+      {
+        const double tau = std::clamp(total_time_elapsed_ / posture_ramp_duration_, 0.0, 1.0);
+        const double s = 0.5 * (1.0 - std::cos(M_PI * tau));
+        auto q_interp = posture_q_start_;
+        for(const auto & jname : ctl.mobility_active_joints())
+        {
+          if(!ctl.robot().hasJoint(jname)) continue;
+          const unsigned int jIdx = ctl.robot().jointIndexByName(jname);
+          if(q_interp[jIdx].size() == 1 && posture_q_target_[jIdx].size() == 1)
+          {
+            q_interp[jIdx][0] = posture_q_start_[jIdx][0] + s * (posture_q_target_[jIdx][0] - posture_q_start_[jIdx][0]);
+          }
+        }
+        posture->posture(q_interp);
+      }
+      else
+      {
+        posture->posture(posture_q_target_);
+        posture_ramp_active_ = false;
+      }
+    }
+  }
 
   // Dynamically update left-arm nullspace posture weight/gains only when GUI values change
   apply_arm_nullspace_gains(ctl_);
