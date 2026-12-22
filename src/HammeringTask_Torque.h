@@ -61,7 +61,36 @@ public:
                                            mc_control::fsm::Controller & ctl_,
                                            const Eigen::Vector3d & normal_vector,
                                            double effective_mass);
+  Eigen::Matrix3d compute_hammer_mobility(const rbd::MultiBodyConfig & mbc);
   Eigen::Matrix3d compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc);
+
+  struct MobilityMetrics
+  {
+    Eigen::Matrix3d lambda_inv = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d eigenvalues = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d eigenvectors = Eigen::Matrix3d::Identity(); // columns u_k, det(U) = +1
+    Eigen::Vector3d recoil_dir = Eigen::Vector3d::Zero();       // Lambda^{-1} * n
+    double m_eff = 0.0;
+    double sin2_recoil = 0.0;
+    double recoil_angle_deg = 0.0;
+    double mob_xz_over_zz = 0.0;
+    double mob_yz_over_zz = 0.0;
+    double j_lim = 0.0;
+    double min_wrist_margin_deg = 0.0;
+    double objective = 0.0;
+  };
+
+  std::vector<std::string> mobility_active_joints() const;
+  MobilityMetrics compute_mobility_metrics(const rbd::MultiBodyConfig & mbc,
+                                           const Eigen::Vector3d & n_world,
+                                           bool run_fk = false);
+  double compute_mobility_objective(const rbd::MultiBodyConfig & mbc,
+                                    const Eigen::Vector3d & n_world);
+  Eigen::VectorXd compute_mobility_objective_gradient(const rbd::MultiBodyConfig & mbc,
+                                                      const Eigen::Vector3d & n_world);
+  void update_mobility_telemetry(double dt);
+  void apply_mobility_posture_step(double dt, double step_gain_override = -1.0);
+  void set_mobility_ellipsoid_visible(bool visible);
 
   // 6-DOF End-Effector Tracker (Nail Finding)
   void enable_ee_jog(bool enable);
@@ -212,8 +241,18 @@ public:
   // Cached RBDyn kinematics/dynamics helpers (avoid per-tick heap allocations)
   std::unique_ptr<rbd::Jacobian> hammer_jac_;
   std::unique_ptr<rbd::Jacobian> sensor_jac_;
+  std::unique_ptr<rbd::Jacobian> left_foot_jac_;
+  std::unique_ptr<rbd::Jacobian> right_foot_jac_;
   std::unique_ptr<rbd::ForwardDynamics> fd_;
   std::unique_ptr<rbd::Coriolis> coriolis_;
+
+  // Mobility ellipsoid telemetry & composite nullspace posture optimization state
+  MobilityMetrics mobility_metrics_;
+  double mobility_telemetry_timer_ = 0.0;
+  double mobility_grad_timer_ = 0.0;
+  Eigen::VectorXd cached_mobility_grad_;
+  bool debug_show_mobility_ellipsoid_ = false;
+  bool pre_swing_posture_align_enabled_ = false;
 
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;

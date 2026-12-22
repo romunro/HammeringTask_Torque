@@ -112,6 +112,16 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer_max_arm_tracking_error", this, [this]() { return max_arm_tracking_error_; });
   logger().addLogEntry("Hammer_friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
 
+  // Mobility Ellipsoid & Alignment telemetry
+  logger().addLogEntry("Hammer_mobility_m_eff", this, [this]() { return mobility_metrics_.m_eff; });
+  logger().addLogEntry("Hammer_mobility_recoil_angle_deg", this, [this]() { return mobility_metrics_.recoil_angle_deg; });
+  logger().addLogEntry("Hammer_mobility_sin2_recoil", this, [this]() { return mobility_metrics_.sin2_recoil; });
+  logger().addLogEntry("Hammer_mobility_xz_over_zz", this, [this]() { return mobility_metrics_.mob_xz_over_zz; });
+  logger().addLogEntry("Hammer_mobility_yz_over_zz", this, [this]() { return mobility_metrics_.mob_yz_over_zz; });
+  logger().addLogEntry("Hammer_mobility_min_wrist_margin_deg", this, [this]() { return mobility_metrics_.min_wrist_margin_deg; });
+  logger().addLogEntry("Hammer_mobility_objective", this, [this]() { return mobility_metrics_.objective; });
+  logger().addLogEntry("Hammer_mobility_eigenvalues", this, [this]() { return mobility_metrics_.eigenvalues; });
+
   // -------------------------------------------------------------------------
   // 3. Tasks tab (Hammering task, Effective Mass, Orientation, Posture, Stabilizer)
   // -------------------------------------------------------------------------

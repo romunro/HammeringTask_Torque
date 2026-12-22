@@ -377,6 +377,22 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(mm.has("optimization_weight")) mm("optimization_weight", trajectory.effective_mass_maximization_weight);
   }
 
+  if(gp.has("mobility_optimization"))
+  {
+    auto mo = gp("mobility_optimization");
+    if(mo.has("step_gain")) mo("step_gain", mobility.step_gain);
+    if(mo.has("w_m")) mo("w_m", mobility.w_m);
+    if(mo.has("w_a")) mo("w_a", mobility.w_a);
+    if(mo.has("w_lim")) mo("w_lim", mobility.w_lim);
+    if(mo.has("wrist_margin_deg")) mo("wrist_margin_deg", mobility.wrist_margin_deg);
+    if(mo.has("max_joint_vel")) mo("max_joint_vel", mobility.max_joint_vel);
+    if(mo.has("update_rate_hz")) mo("update_rate_hz", mobility.update_rate_hz);
+    if(mo.has("include_torso_joints")) mo("include_torso_joints", mobility.include_torso_joints);
+    if(mo.has("torso_margin_deg")) mo("torso_margin_deg", mobility.torso_margin_deg);
+    if(mo.has("ellipsoid_scale")) mo("ellipsoid_scale", mobility.ellipsoid_scale);
+    if(mo.has("show_ellipsoid")) mo("show_ellipsoid", mobility.show_ellipsoid);
+  }
+
   // Load retract params from the FSM state configuration if available
   if(config.has("states") && config("states").has("Hammer::Retract"))
   {

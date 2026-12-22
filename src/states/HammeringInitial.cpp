@@ -131,6 +131,11 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   if(ctl.return_to_initial_requested_)
   {
     ctl.return_to_initial_requested_ = false;
+    if(pre_swing_align_active_)
+    {
+      ctl.pre_swing_posture_align_enabled_ = false;
+      disable_pre_swing_align(ctl_);
+    }
     if(posture)
     {
       start_q_ = ctl.robot().mbc().q;
@@ -143,8 +148,34 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
     }
   }
 
+  // Handle Pre-Swing Posture Alignment toggle (settles arm cleanly before swinging)
+  if(ctl.pre_swing_posture_align_enabled_ && !pre_swing_align_active_)
+  {
+    enable_pre_swing_align(ctl_);
+  }
+  else if(!ctl.pre_swing_posture_align_enabled_ && pre_swing_align_active_)
+  {
+    disable_pre_swing_align(ctl_);
+  }
+
+  // If pre-swing posture alignment is active, never fight ee_jog_task_:
+  // detach align hold tasks while EE jog is active, and re-attach cleanly at the current pose when off.
+  if(pre_swing_align_active_)
+  {
+    return_ramp_active_ = false;
+    if(ctl.ee_jog_enabled_)
+    {
+      detach_pre_swing_align_tasks(ctl_);
+    }
+    else if(!align_pos_task_)
+    {
+      attach_pre_swing_align_tasks(ctl_);
+    }
+    const double align_gain = (ctl.params_.mobility.step_gain > 1e-9) ? ctl.params_.mobility.step_gain : 0.25;
+    ctl.apply_mobility_posture_step(dt, align_gain);
+  }
   // If EE Tracker is enabled or holding a jogged pose, do not override posture target
-  if(ctl.ee_jog_enabled_)
+  else if(ctl.ee_jog_enabled_)
   {
     return_ramp_active_ = false;
   }
@@ -218,9 +249,129 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   return false;
 }
 
+void HammeringInitial::attach_pre_swing_align_tasks(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
+  const sva::PTransformd cur_pose = frame.position();
+  // Hold the CURRENT hammer face normal (zero snap on enable) and leave twist free
+  // so the optimizer has 4 redundant DOFs instead of over-constraining the wrist.
+  const Eigen::Vector3d cur_normal_world =
+      (cur_pose.rotation().transpose() * ctl.normal_vector_to_align_in_hammerhead_frame).normalized();
+
+  align_pos_task_ = std::make_shared<mc_tasks::TransformTask>(frame, 120.0, 1000.0, false, false);
+  align_pos_task_->name("HammerInitialAlignPos");
+  align_pos_task_->setGains(120.0, 2.0 * std::sqrt(120.0));
+  Eigen::Vector6d dw;
+  dw << 0.0, 0.0, 0.0, 1.0, 1.0, 1.0;
+  align_pos_task_->dimWeight(dw);
+  align_pos_task_->target(cur_pose);
+  ctl.solver().addTask(align_pos_task_);
+
+  align_primary_ori_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
+      frame, ctl.normal_vector_to_align_in_hammerhead_frame);
+  align_primary_ori_task_->name("HammerInitialAlignPrimaryOri");
+  align_primary_ori_task_->targetVector(cur_normal_world);
+  align_primary_ori_task_->weight(500.0);
+  align_primary_ori_task_->stiffness(ctl.params_.vector_orientation.stiffness);
+  align_primary_ori_task_->damping(ctl.params_.vector_orientation.damping);
+  ctl.solver().addTask(align_primary_ori_task_);
+}
+
+void HammeringInitial::detach_pre_swing_align_tasks(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  if(align_pos_task_)
+  {
+    ctl.solver().removeTask(align_pos_task_);
+    align_pos_task_.reset();
+  }
+  if(align_primary_ori_task_)
+  {
+    ctl.solver().removeTask(align_primary_ori_task_);
+    align_primary_ori_task_.reset();
+  }
+}
+
+void HammeringInitial::enable_pre_swing_align(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  return_ramp_active_ = false;
+  ctl.initial_return_ramp_active_ = false;
+  ctl.ee_jog_hold_current_pose_ = true;
+
+  if(!ctl.ee_jog_enabled_)
+  {
+    attach_pre_swing_align_tasks(ctl_);
+  }
+
+  auto posture = ctl.getPostureTask(ctl.robot().name());
+  if(posture)
+  {
+    posture->posture(ctl.robot().mbc().q);
+    Eigen::VectorXd dimW = posture->dimWeight();
+    dimW.setOnes();
+    const auto & robot = ctl.robot();
+    const auto dofOffset = robot.mb().joint(0).dof();
+    const double w = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
+    std::vector<tasks::qp::JointGains> jgs;
+    for(const auto & jname : ctl.mobility_active_joints())
+    {
+      if(robot.hasJoint(jname))
+      {
+        const int jIdx = static_cast<int>(robot.jointIndexByName(jname));
+        const auto & joint = robot.mb().joint(jIdx);
+        if(joint.dof() != 6)
+        {
+          const int dofIdx = robot.mb().jointPosInDof(jIdx) - dofOffset;
+          dimW.segment(dofIdx, joint.dof()).setConstant(w);
+        }
+        jgs.emplace_back(jname, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping);
+      }
+    }
+    posture->dimWeight(dimW);
+    posture->jointGains(ctl.solver(), jgs);
+  }
+
+  pre_swing_align_active_ = true;
+  mc_rtc::log::info("[HammeringInitial] Pre-swing mobility posture alignment ENABLED.");
+}
+
+void HammeringInitial::disable_pre_swing_align(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  detach_pre_swing_align_tasks(ctl_);
+
+  auto posture = ctl.getPostureTask(ctl.robot().name());
+  if(posture)
+  {
+    posture->posture(ctl.robot().mbc().q);
+    Eigen::VectorXd dimW = posture->dimWeight();
+    dimW.setOnes();
+    posture->dimWeight(dimW);
+    std::vector<tasks::qp::JointGains> jgs;
+    for(const auto & jname : ctl.mobility_active_joints())
+    {
+      if(ctl.robot().hasJoint(jname))
+      {
+        jgs.emplace_back(jname, ctl.params_.posture.base_stiffness, ctl.params_.posture.base_damping);
+      }
+    }
+    posture->jointGains(ctl.solver(), jgs);
+  }
+
+  pre_swing_align_active_ = false;
+  mc_rtc::log::info("[HammeringInitial] Pre-swing mobility posture alignment DISABLED (holding converged pose).");
+}
+
 void HammeringInitial::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  if(pre_swing_align_active_)
+  {
+    disable_pre_swing_align(ctl_);
+  }
+  ctl.pre_swing_posture_align_enabled_ = false;
   ctl.in_initial_state_ = false;
   ctl.initial_return_ramp_active_ = false;
   ctl_.gui()->removeElement({}, "Start hammering");

@@ -39,6 +39,7 @@ private:
   double last_arm_nullspace_weight_ = -1.0;
   double last_arm_nullspace_stiffness_ = -1.0;
   double last_arm_nullspace_damping_ = -1.0;
+  bool last_include_torso_joints_ = false;
 
   // Peak sensor readings tracked during downswing for impact reporting
   Eigen::Vector3d peak_lh_force_vec_ = Eigen::Vector3d::Zero();

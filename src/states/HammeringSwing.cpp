@@ -408,34 +408,10 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
 
   ctl.vector_orientation_error = ctl.compute_vector_orientation_error();
 
-  // ------------------------- Effective mass maximization task update ----------------------------
-  // Skip expensive 10x backward-difference dynamics solves when optimization_weight is zero
-  double alpha = ctl.params_.trajectory.effective_mass_maximization_weight;
-  auto posture = ctl.getPostureTask(ctl.robot().name());
-  if(posture && alpha > 1e-9)
-  {
-    _new_mbc = ctl.robot().mbc();
-    _gradient_of_m = compute_emass_gradient_backward_difference_mbc(
-        _new_mbc, ctl, ctl.nail_normal_vector_world_frame, mass_maximization_active_joints);
-
-    auto q_target = posture->posture();
-    for(const auto & joint_name : mass_maximization_active_joints)
-    {
-      if(ctl.robot().hasJoint(joint_name))
-      {
-        int joint_idx = ctl.robot().jointIndexByName(joint_name);
-        int dof_idx = ctl.robot().mb().jointPosInDof(joint_idx);
-        if(q_target[joint_idx].size() == 1)
-        {
-          q_target[joint_idx][0] += alpha * _gradient_of_m(dof_idx) * ctl.solver().dt();
-          double lower = ctl.robot().ql()[joint_idx][0];
-          double upper = ctl.robot().qu()[joint_idx][0];
-          q_target[joint_idx][0] = std::max(lower, std::min(upper, q_target[joint_idx][0]));
-        }
-      }
-    }
-    posture->posture(q_target);
-  }
+  // ------------------------- Composite Mobility Alignment & Effective Mass Optimization ---------
+  // Runs finite-difference gradient of J(q) = -w_m * m_eff + w_a * sin^2(theta_recoil) + w_lim * J_lim
+  // at params_.mobility.update_rate_hz (20-50 Hz) with smooth >= 20 deg wrist-margin soft-clamping.
+  ctl.apply_mobility_posture_step(dt);
 
   // Dynamically update left-arm nullspace posture weight/gains only when GUI values change
   apply_arm_nullspace_gains(ctl_);
@@ -632,7 +608,7 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
     posture->dimWeight(dimW);
 
     std::vector<tasks::qp::JointGains> jgs;
-    for(const auto & joint_name : mass_maximization_active_joints)
+    for(const auto & joint_name : ctl.mobility_active_joints())
     {
       if(ctl.robot().hasJoint(joint_name))
       {
@@ -652,7 +628,9 @@ void HammeringSwing::apply_arm_nullspace_gains(mc_control::fsm::Controller & ctl
   const double w = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
   const double k = ctl.params_.posture.arm_nullspace_stiffness;
   const double d = ctl.params_.posture.arm_nullspace_damping;
-  if(w == last_arm_nullspace_weight_ && k == last_arm_nullspace_stiffness_ && d == last_arm_nullspace_damping_)
+  const bool inc_torso = ctl.params_.mobility.include_torso_joints;
+  if(w == last_arm_nullspace_weight_ && k == last_arm_nullspace_stiffness_
+     && d == last_arm_nullspace_damping_ && inc_torso == last_include_torso_joints_)
   {
     return;
   }
@@ -662,15 +640,13 @@ void HammeringSwing::apply_arm_nullspace_gains(mc_control::fsm::Controller & ctl
     return;
   }
   Eigen::VectorXd dimW = posture->dimWeight();
-  if(last_arm_nullspace_weight_ < 0.0)
-  {
-    dimW.setOnes();
-  }
+  dimW.setOnes();
   const auto & robot = ctl.robot();
   const auto dofOffset = robot.mb().joint(0).dof();
+  const auto active_joints = ctl.mobility_active_joints();
   std::vector<tasks::qp::JointGains> jgs;
-  jgs.reserve(mass_maximization_active_joints.size());
-  for(const auto & joint_name : mass_maximization_active_joints)
+  jgs.reserve(active_joints.size());
+  for(const auto & joint_name : active_joints)
   {
     if(robot.hasJoint(joint_name))
     {
@@ -689,6 +665,7 @@ void HammeringSwing::apply_arm_nullspace_gains(mc_control::fsm::Controller & ctl
   last_arm_nullspace_weight_ = w;
   last_arm_nullspace_stiffness_ = k;
   last_arm_nullspace_damping_ = d;
+  last_include_torso_joints_ = inc_torso;
 }
 
 void HammeringSwing::add_logs(mc_control::fsm::Controller & ctl_)

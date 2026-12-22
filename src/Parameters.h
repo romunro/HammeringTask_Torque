@@ -216,6 +216,23 @@ struct RetractParams
   double v_plus_duration = 0.20;   // Smooth cosine decay & handoff duration [s]
 };
 
+struct MobilityOptParams
+{
+  // Composite nullspace posture objective:
+  //   J(q) = -w_m * m_eff(q) + w_a * sin^2(theta_recoil(q)) + w_lim * J_lim(q)
+  double step_gain = 0.0;                 // alpha in q_target -= alpha * grad(J) * dt (0 = disabled during swing)
+  double w_m = 1.0;                       // Effective mass maximization weight [1/kg]
+  double w_a = 8.0;                       // Principal-axis alignment weight (sin^2 theta_recoil)
+  double w_lim = 2.0;                     // Joint-limit centering barrier weight
+  double wrist_margin_deg = 20.0;         // Soft-clamp margin [deg] on LWRP, LWRR, LWRY, LHDY
+  double max_joint_vel = 0.4;             // Max posture target step velocity [rad/s]
+  double update_rate_hz = 25.0;           // Gradient & mobility evaluation rate [Hz] (20-50 Hz)
+  bool include_torso_joints = false;      // Optionally include WP, WY alongside LSC..LHDY
+  double torso_margin_deg = 10.0;         // Extra margin [deg] if torso joints are included
+  double ellipsoid_scale = 0.25;          // Visualization scale s [m*kg] for mobility ellipsoid & arrows
+  bool show_ellipsoid = false;            // Initial toggle for Mobility Ellipsoid RViz/GUI debug visual
+};
+
 struct ControllerParams
 {
   std::string control_mode = "Position";
@@ -245,6 +262,7 @@ struct ControllerParams
   FrictionParams friction;
   RetractParams retract;
   AlignmentParams alignment;
+  MobilityOptParams mobility;
 
   void load(const mc_rtc::Configuration & config);
 };

@@ -73,6 +73,91 @@ collisions:
     iDist: 0.05
     sDist: 0.015
     damping: 0.0
+  - body1: Hammer
+    body2: Rleg_Link2
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Rarm_Link2
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Rarm_Link3
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Rarm_Link4
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Rarm_Link6
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Hammer
+    body2: Rhand_Link0_Plan2
+    iDist: 0.05
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link4
+    body2: Rarm_Link4
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link4
+    body2: Rarm_Link6
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link6
+    body2: Rarm_Link4
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link6
+    body2: Rarm_Link6
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Lhand_Link0_Plan2
+    body2: Rhand_Link0_Plan2
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Lhand_Link0_Plan2
+    body2: Larm_Link4
+    iDist: 0.03
+    sDist: 0.015
+    damping: 0.0
+  - body1: Lhand_Link0_Plan2
+    body2: Larm_Link5
+    iDist: 0.02
+    sDist: 0.01
+    damping: 0.0
+  - body1: Hammer
+    body2: Larm_Link5
+    iDist: 0.03
+    sDist: 0.01
+    damping: 0.0
+  - body1: Larm_Link2
+    body2: Lhand_Link0_Plan2
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link3
+    body2: Lhand_Link0_Plan2
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
+  - body1: Larm_Link2
+    body2: Larm_Link4
+    iDist: 0.04
+    sDist: 0.015
+    damping: 0.0
 
 ControlMode: Position
 
@@ -196,6 +281,18 @@ global_controller_params:
     stiffness: 10.0
     damping: 6.32
     optimization_weight: 0.0
+  mobility_optimization:
+    step_gain: 0.0
+    w_m: 0.5
+    w_a: 20.0
+    w_lim: 2.0
+    wrist_margin_deg: 20.0
+    max_joint_vel: 0.4
+    update_rate_hz: 25.0
+    include_torso_joints: false
+    torso_margin_deg: 10.0
+    ellipsoid_scale: 0.25
+    show_ellipsoid: false
   stabilizer:
     torso:
       stiffness: 10.0

@@ -1,10 +1,13 @@
 #include "HammeringTask_Torque.h"
 #include <RBDyn/MultiBodyConfig.h>
+#include <RBDyn/FK.h>
 #include <mc_solver/DynamicsConstraint.h>
 #include <mc_solver/ContactConstraint.h>
 #include <mc_solver/CompoundJointConstraint.h>
+#include <Eigen/Eigenvalues>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 
 namespace
 {
@@ -174,8 +177,18 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   {
     sensor_jac_ = std::make_unique<rbd::Jacobian>(robot().mb(), "Larm_Link6");
   }
+  if(robot().hasSurface("LeftFoot"))
+  {
+    left_foot_jac_ = std::make_unique<rbd::Jacobian>(robot().mb(), robot().surface("LeftFoot").bodyName());
+  }
+  if(robot().hasSurface("RightFoot"))
+  {
+    right_foot_jac_ = std::make_unique<rbd::Jacobian>(robot().mb(), robot().surface("RightFoot").bodyName());
+  }
   fd_ = std::make_unique<rbd::ForwardDynamics>(robot().mb());
   coriolis_ = std::make_unique<rbd::Coriolis>(robot().mb());
+
+  mobility_metrics_ = compute_mobility_metrics(robot().mbc(), nail_normal_vector_world_frame, false);
 
   comparisonRobots_ = mc_rbdyn::loadRobot(robot().module());
   saved_initial_posture_ = robot().mbc().q;
@@ -469,6 +482,7 @@ bool HammeringTask_Torque::run()
   }
 
   total_time_elapsed += solver().dt();
+  update_mobility_telemetry(solver().dt());
   plot_timer_ += solver().dt();
   if(plot_timer_ >= params_.plot_dt)
   {
@@ -724,7 +738,8 @@ void HammeringTask_Torque::enable_ee_jog(bool enable)
         {
           auto jIdx = static_cast<int>(robot().jointIndexByName(jname));
           const auto & joint = robot().mb().joint(jIdx);
-          if(kSingularityFreeLeftArm.count(jname) && jIdx < static_cast<int>(target_q.size())
+          if(!pre_swing_posture_align_enabled_
+             && kSingularityFreeLeftArm.count(jname) && jIdx < static_cast<int>(target_q.size())
              && !target_q[static_cast<size_t>(jIdx)].empty())
           {
             target_q[static_cast<size_t>(jIdx)][0] = kSingularityFreeLeftArm.at(jname);
@@ -1028,7 +1043,7 @@ int HammeringTask_Torque::get_dof(const std::string & jname) const
   return 29; // default to LWRR
 }
 
-Eigen::Matrix3d HammeringTask_Torque::compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc)
+Eigen::Matrix3d HammeringTask_Torque::compute_hammer_mobility(const rbd::MultiBodyConfig & mbc)
 {
   const auto & rob = robot();
   const auto & mb = rob.mb();
@@ -1037,7 +1052,7 @@ Eigen::Matrix3d HammeringTask_Torque::compute_hammer_lambda_eff(const rbd::Multi
   const auto & world_frame_jacobian = hammer_jac_->jacobian(mb, mbc);
   Eigen::MatrixXd full_world_frame_jacobian(6, N);
   hammer_jac_->fullJacobian(mb, world_frame_jacobian, full_world_frame_jacobian);
-  Eigen::MatrixXd Jv = full_world_frame_jacobian.bottomRows(3);
+  const Eigen::MatrixXd Jv = full_world_frame_jacobian.bottomRows(3);
 
   fd_->computeH(mb, mbc);
   Eigen::MatrixXd M_eff = fd_->H();
@@ -1061,39 +1076,321 @@ Eigen::Matrix3d HammeringTask_Torque::compute_hammer_lambda_eff(const rbd::Multi
     }
   }
 
-  Eigen::MatrixXd M_eff_inv = M_eff.ldlt().solve(Eigen::MatrixXd::Identity(N, N));
+  auto M_ldlt = M_eff.ldlt();
+  const Eigen::MatrixXd Minv_JvT = M_ldlt.solve(Jv.transpose());
+  Eigen::Matrix3d G = Jv * Minv_JvT;
 
-  // Project into LeftFoot / RightFoot 6D contact nullspace
-  std::vector<std::string> contact_surfaces;
-  for(const char * sname : {"LeftFoot", "RightFoot"})
+  // Project into bilateral LeftFoot / RightFoot 6D contact nullspace:
+  //   G = J_v Z (Z^T M_0 Z)^{-1} Z^T J_v^T = J_v M_0^{-1} J_v^T - B^T A^{-1} B
+  const int n_feet = (left_foot_jac_ ? 1 : 0) + (right_foot_jac_ ? 1 : 0);
+  if(n_feet > 0)
   {
-    if(rob.hasSurface(sname))
+    Eigen::MatrixXd J_c = Eigen::MatrixXd::Zero(6 * n_feet, N);
+    Eigen::MatrixXd J_full(6, N);
+    int row = 0;
+    if(left_foot_jac_)
     {
-      contact_surfaces.emplace_back(sname);
+      left_foot_jac_->fullJacobian(mb, left_foot_jac_->jacobian(mb, mbc), J_full);
+      J_c.middleRows(row, 6) = J_full;
+      row += 6;
     }
-  }
-  if(!contact_surfaces.empty())
-  {
-    Eigen::MatrixXd J_c = Eigen::MatrixXd::Zero(6 * static_cast<Eigen::Index>(contact_surfaces.size()), N);
-    for(size_t i = 0; i < contact_surfaces.size(); ++i)
+    if(right_foot_jac_)
     {
-      const auto & surf = rob.surface(contact_surfaces[i]);
-      rbd::Jacobian c_jac(mb, surf.bodyName());
-      Eigen::MatrixXd J_full(6, N);
-      c_jac.fullJacobian(mb, c_jac.jacobian(mb, mbc), J_full);
-      J_c.middleRows(static_cast<Eigen::Index>(i) * 6, 6) = J_full;
+      right_foot_jac_->fullJacobian(mb, right_foot_jac_->jacobian(mb, mbc), J_full);
+      J_c.middleRows(row, 6) = J_full;
     }
-    Eigen::MatrixXd Jc_Minv = J_c * M_eff_inv;
-    Eigen::MatrixXd A = Jc_Minv * J_c.transpose();
-    M_eff_inv -= Jc_Minv.transpose() * A.ldlt().solve(Jc_Minv);
+    const Eigen::MatrixXd Minv_JcT = M_ldlt.solve(J_c.transpose());
+    Eigen::MatrixXd A = J_c * Minv_JcT;
+    A.diagonal().array() += 1e-9;
+    const Eigen::MatrixXd B = J_c * Minv_JvT;
+    G -= B.transpose() * A.ldlt().solve(B);
   }
 
-  Eigen::Matrix3d G = Jv * M_eff_inv * Jv.transpose();
+  // Symmetrize for numerical stability in eigendecomposition
+  return 0.5 * (G + G.transpose());
+}
+
+Eigen::Matrix3d HammeringTask_Torque::compute_hammer_lambda_eff(const rbd::MultiBodyConfig & mbc)
+{
+  const Eigen::Matrix3d G = compute_hammer_mobility(mbc);
   if(std::abs(G.determinant()) <= 1e-12)
   {
     return Eigen::Matrix3d::Zero();
   }
   return G.inverse();
+}
+
+std::vector<std::string> HammeringTask_Torque::mobility_active_joints() const
+{
+  std::vector<std::string> joints = left_arm_joints_;
+  if(params_.mobility.include_torso_joints)
+  {
+    joints.emplace_back("WP");
+    joints.emplace_back("WY");
+  }
+  return joints;
+}
+
+HammeringTask_Torque::MobilityMetrics HammeringTask_Torque::compute_mobility_metrics(
+    const rbd::MultiBodyConfig & mbc,
+    const Eigen::Vector3d & n_world,
+    bool run_fk)
+{
+  MobilityMetrics out;
+  const rbd::MultiBodyConfig * mbc_ptr = &mbc;
+  rbd::MultiBodyConfig mbc_local;
+  if(run_fk)
+  {
+    mbc_local = mbc;
+    rbd::forwardKinematics(robot().mb(), mbc_local);
+    mbc_ptr = &mbc_local;
+  }
+
+  const Eigen::Matrix3d G = compute_hammer_mobility(*mbc_ptr);
+  out.lambda_inv = G;
+
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(G);
+  if(es.info() == Eigen::Success)
+  {
+    out.eigenvalues = es.eigenvalues().cwiseMax(0.0);
+    Eigen::Matrix3d U = es.eigenvectors();
+    if(U.determinant() < 0.0)
+    {
+      U.col(2) = -U.col(2);
+    }
+    out.eigenvectors = U;
+  }
+
+  const Eigen::Vector3d n = (n_world.norm() > 1e-9) ? n_world.normalized() : Eigen::Vector3d::UnitZ();
+  const Eigen::Vector3d r = G * n;
+  out.recoil_dir = r;
+
+  const double n_G_n = n.dot(r);
+  out.m_eff = (n_G_n > 1e-12) ? (1.0 / n_G_n) : 0.0;
+
+  const Eigen::Vector3d r_perp = r - n_G_n * n;
+  const double r_norm2 = r.squaredNorm();
+  if(r_norm2 > 1e-18)
+  {
+    out.sin2_recoil = std::clamp(r_perp.squaredNorm() / r_norm2, 0.0, 1.0);
+    out.recoil_angle_deg = std::atan2(r_perp.norm(), std::abs(n_G_n)) * 180.0 / M_PI;
+  }
+
+  if(std::abs(G(2, 2)) > 1e-12)
+  {
+    out.mob_xz_over_zz = G(0, 2) / G(2, 2);
+    out.mob_yz_over_zz = G(1, 2) / G(2, 2);
+  }
+
+  // Joint-limit centering barrier over active joints
+  const auto active_joints = mobility_active_joints();
+  double j_lim_sum = 0.0;
+  int j_lim_cnt = 0;
+  for(const auto & jname : active_joints)
+  {
+    if(!robot().hasJoint(jname)) continue;
+    const unsigned int jIdx = robot().jointIndexByName(jname);
+    if(mbc_ptr->q[jIdx].size() != 1) continue;
+    const double q_val = mbc_ptr->q[jIdx][0];
+    const double ql = robot().ql()[jIdx][0];
+    const double qu = robot().qu()[jIdx][0];
+    const double q_half = 0.5 * (qu - ql);
+    if(q_half > 1e-6)
+    {
+      const double q_mid = 0.5 * (ql + qu);
+      const double ratio = (q_val - q_mid) / q_half;
+      j_lim_sum += ratio * ratio;
+      ++j_lim_cnt;
+    }
+  }
+  out.j_lim = (j_lim_cnt > 0) ? (j_lim_sum / static_cast<double>(j_lim_cnt)) : 0.0;
+
+  // Minimum wrist joint margin [deg] across LWRP, LWRR, LWRY, LHDY
+  static const std::array<const char *, 4> kWristJoints = {"LWRP", "LWRR", "LWRY", "LHDY"};
+  double min_margin_rad = std::numeric_limits<double>::infinity();
+  for(const char * jname : kWristJoints)
+  {
+    if(!robot().hasJoint(jname)) continue;
+    const unsigned int jIdx = robot().jointIndexByName(jname);
+    if(mbc_ptr->q[jIdx].size() != 1) continue;
+    const double q_val = mbc_ptr->q[jIdx][0];
+    const double margin = std::min(q_val - robot().ql()[jIdx][0], robot().qu()[jIdx][0] - q_val);
+    min_margin_rad = std::min(min_margin_rad, margin);
+  }
+  out.min_wrist_margin_deg = std::isfinite(min_margin_rad) ? (min_margin_rad * 180.0 / M_PI) : 0.0;
+
+  out.objective = -params_.mobility.w_m * out.m_eff
+                  + params_.mobility.w_a * out.sin2_recoil
+                  + params_.mobility.w_lim * out.j_lim;
+  return out;
+}
+
+double HammeringTask_Torque::compute_mobility_objective(const rbd::MultiBodyConfig & mbc,
+                                                        const Eigen::Vector3d & n_world)
+{
+  const Eigen::Matrix3d G = compute_hammer_mobility(mbc);
+  const Eigen::Vector3d n = (n_world.norm() > 1e-9) ? n_world.normalized() : Eigen::Vector3d::UnitZ();
+  const Eigen::Vector3d r = G * n;
+  const double n_G_n = n.dot(r);
+  const double m_eff = (n_G_n > 1e-12) ? (1.0 / n_G_n) : 0.0;
+  const Eigen::Vector3d r_perp = r - n_G_n * n;
+  const double r_norm2 = r.squaredNorm();
+  const double sin2_recoil = (r_norm2 > 1e-18) ? std::clamp(r_perp.squaredNorm() / r_norm2, 0.0, 1.0) : 0.0;
+
+  const auto active_joints = mobility_active_joints();
+  double j_lim_sum = 0.0;
+  int j_lim_cnt = 0;
+  for(const auto & jname : active_joints)
+  {
+    if(!robot().hasJoint(jname)) continue;
+    const unsigned int jIdx = robot().jointIndexByName(jname);
+    if(mbc.q[jIdx].size() != 1) continue;
+    const double ql = robot().ql()[jIdx][0];
+    const double qu = robot().qu()[jIdx][0];
+    const double q_half = 0.5 * (qu - ql);
+    if(q_half > 1e-6)
+    {
+      const double ratio = (mbc.q[jIdx][0] - 0.5 * (ql + qu)) / q_half;
+      j_lim_sum += ratio * ratio;
+      ++j_lim_cnt;
+    }
+  }
+  const double j_lim = (j_lim_cnt > 0) ? (j_lim_sum / static_cast<double>(j_lim_cnt)) : 0.0;
+
+  return -params_.mobility.w_m * m_eff
+         + params_.mobility.w_a * sin2_recoil
+         + params_.mobility.w_lim * j_lim;
+}
+
+Eigen::VectorXd HammeringTask_Torque::compute_mobility_objective_gradient(const rbd::MultiBodyConfig & mbc,
+                                                                          const Eigen::Vector3d & n_world)
+{
+  const auto & mb = robot().mb();
+  constexpr double eps = 1e-5;
+  Eigen::VectorXd grad = Eigen::VectorXd::Zero(mb.nrDof());
+
+  rbd::MultiBodyConfig mbc_pert = mbc;
+  const double J0 = compute_mobility_objective(mbc_pert, n_world);
+  const auto active_joints = mobility_active_joints();
+
+  for(const auto & jname : active_joints)
+  {
+    if(!robot().hasJoint(jname)) continue;
+    const unsigned int jIdx = robot().jointIndexByName(jname);
+    if(mbc_pert.q[jIdx].size() != 1) continue;
+    const int dof_idx = mb.jointPosInDof(static_cast<int>(jIdx));
+
+    const double q_orig = mbc_pert.q[jIdx][0];
+    mbc_pert.q[jIdx][0] = q_orig + eps;
+    rbd::forwardKinematics(mb, mbc_pert);
+    const double J_plus = compute_mobility_objective(mbc_pert, n_world);
+    grad(dof_idx) = (J_plus - J0) / eps;
+    mbc_pert.q[jIdx][0] = q_orig;
+  }
+  return grad;
+}
+
+void HammeringTask_Torque::update_mobility_telemetry(double dt)
+{
+  const double rate_hz = std::clamp(params_.mobility.update_rate_hz, 5.0, 50.0);
+  mobility_telemetry_timer_ += dt;
+  if(mobility_telemetry_timer_ >= 1.0 / rate_hz)
+  {
+    mobility_telemetry_timer_ = 0.0;
+    mobility_metrics_ = compute_mobility_metrics(robot().mbc(), nail_normal_vector_world_frame, false);
+  }
+}
+
+void HammeringTask_Torque::apply_mobility_posture_step(double dt, double step_gain_override)
+{
+  const double alpha = (step_gain_override >= 0.0)
+                           ? step_gain_override
+                           : std::max(params_.mobility.step_gain, params_.trajectory.effective_mass_maximization_weight);
+  auto posture = getPostureTask(robot().name());
+  if(!posture || alpha <= 1e-9)
+  {
+    return;
+  }
+
+  const double rate_hz = std::clamp(params_.mobility.update_rate_hz, 5.0, 50.0);
+  mobility_grad_timer_ += dt;
+  if(cached_mobility_grad_.size() != robot().mb().nrDof() || mobility_grad_timer_ >= 1.0 / rate_hz)
+  {
+    mobility_grad_timer_ = 0.0;
+    cached_mobility_grad_ = compute_mobility_objective_gradient(robot().mbc(), nail_normal_vector_world_frame);
+  }
+
+  auto q_target = posture->posture();
+  const auto active_joints = mobility_active_joints();
+  const double max_step = std::max(0.01, params_.mobility.max_joint_vel) * dt;
+  const double wrist_margin_rad = std::max(0.0, params_.mobility.wrist_margin_deg) * M_PI / 180.0;
+  const double torso_margin_rad = std::max(0.0, params_.mobility.torso_margin_deg) * M_PI / 180.0;
+
+  auto is_wrist = [](const std::string & jn) {
+    return jn == "LWRP" || jn == "LWRR" || jn == "LWRY" || jn == "LHDY";
+  };
+  auto is_torso = [](const std::string & jn) {
+    return jn == "WP" || jn == "WY";
+  };
+
+  for(const auto & jname : active_joints)
+  {
+    if(!robot().hasJoint(jname)) continue;
+    const unsigned int jIdx = robot().jointIndexByName(jname);
+    if(q_target[jIdx].size() != 1) continue;
+    const int dof_idx = robot().mb().jointPosInDof(static_cast<int>(jIdx));
+
+    const double q_cur = q_target[jIdx][0];
+    const double dq = std::clamp(-alpha * cached_mobility_grad_(dof_idx) * dt, -max_step, max_step);
+    double q_new = q_cur + dq;
+
+    const double ql = robot().ql()[jIdx][0];
+    const double qu = robot().qu()[jIdx][0];
+    double margin = 0.0;
+    if(is_wrist(jname))
+    {
+      margin = std::min(wrist_margin_rad, 0.4 * (qu - ql));
+    }
+    else if(is_torso(jname))
+    {
+      margin = std::min(torso_margin_rad, 0.4 * (qu - ql));
+    }
+
+    const double lo = ql + margin;
+    const double hi = qu - margin;
+
+    // Smooth soft-clamping: if already outside [lo, hi], pull back toward [lo, hi] at <= max_step
+    // without causing a step jump; if inside [lo, hi], enforce [lo, hi].
+    if(q_cur > hi)
+    {
+      if(q_new > q_cur)
+      {
+        q_new = std::max(hi, q_cur - max_step);
+      }
+      else
+      {
+        q_new = std::max(hi, q_new);
+      }
+    }
+    else if(q_cur < lo)
+    {
+      if(q_new < q_cur)
+      {
+        q_new = std::min(lo, q_cur + max_step);
+      }
+      else
+      {
+        q_new = std::min(lo, q_new);
+      }
+    }
+    else
+    {
+      q_new = std::clamp(q_new, lo, hi);
+    }
+
+    q_target[jIdx][0] = std::clamp(q_new, ql, qu);
+  }
+  posture->posture(q_target);
 }
 
 double HammeringTask_Torque::compute_effective_mass_with_mbc(
