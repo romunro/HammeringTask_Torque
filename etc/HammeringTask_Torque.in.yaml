@@ -33,6 +33,11 @@ robots:
       - 0
       - 0
 
+# Global plugins. mc_joystick_plugin exposes joystick inputs on the datastore
+# (Joystick::connected / ::Stick / ::Button / ::ButtonEvent / ::Trigger) used by
+# the 6-DOF End-Effector Tracker for joystick jogging.
+Plugins: [mc_joystick_plugin]
+
 # Collision constraint
 collisions:
 - type: collision

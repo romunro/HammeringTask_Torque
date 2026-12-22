@@ -463,6 +463,7 @@ bool HammeringTask_Torque::run()
     end_effector_velocity = hammer_tip_actual_velocity_vector;
   }
 
+  update_ee_jog_joystick(solver().dt());
   if(ee_jog_enabled_)
   {
     update_ee_jog_interpolation(solver().dt());
@@ -590,6 +591,11 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   }
   ee_jog_hold_current_pose_ = false;
   return_to_initial_requested_ = false;
+  start_hammering_requested_ = false;
+  joystick_idle_time_ = 0.0;
+  joystick_snap_back_pending_ = false;
+  joystick_dpad_up_prev_ = false;
+  joystick_dpad_down_prev_ = false;
 
   qd_filter_.reset(Eigen::VectorXd::Zero(robot().mb().nrDof()));
   qdm_filter_.reset(Eigen::VectorXd::Zero(robot().mb().nrDof()));
@@ -746,6 +752,8 @@ void HammeringTask_Torque::enable_ee_jog(bool enable)
     ee_jog_enabled_ = true;
     ee_jog_hold_current_pose_ = true;
     return_to_initial_requested_ = false;
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = false;
     mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Tracker ENABLED at pos=[{:.4f}, {:.4f}, {:.4f}]",
                       ee_jog_target_pose_.translation().x(),
                       ee_jog_target_pose_.translation().y(),
@@ -770,6 +778,8 @@ void HammeringTask_Torque::enable_ee_jog(bool enable)
       posture->posture(hold_posture_);
     }
     ee_jog_enabled_ = false;
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = false;
     mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Tracker DISABLED. Holding current pose smoothly.");
   }
 }
@@ -831,10 +841,153 @@ void HammeringTask_Torque::update_ee_jog_interpolation(double dt)
   Eigen::Vector3d v_body = R_new * v_world;
 
   ee_jog_active_pose_ = sva::PTransformd(R_new, p_act);
-  const Eigen::Vector3d jog_comp = params_.sag_comp.enable ? sag_comp_offset_ : Eigen::Vector3d::Zero();
-  ee_jog_task_->target(sva::PTransformd(R_new, p_act + jog_comp));
+  ee_jog_task_->target(ee_jog_active_pose_);
   ee_jog_task_->refVelB(sva::MotionVecd(w_body, v_body));
   ee_jog_task_->refAccel(sva::MotionVecd::Zero());
+}
+
+void HammeringTask_Torque::update_ee_jog_joystick(double dt)
+{
+  if(!in_initial_state_) return;
+
+  if(!joystick_stick_func_)
+  {
+    if(!datastore().has("Joystick::connected") || !datastore().has("Joystick::Stick")
+       || !datastore().has("Joystick::Button") || !datastore().has("Joystick::ButtonEvent")
+       || !datastore().has("Joystick::Trigger"))
+    {
+      return;
+    }
+    joystick_stick_func_ =
+        datastore().get<std::function<Eigen::Vector2d(joystickAnalogicInputs)>>("Joystick::Stick");
+    joystick_button_func_ = datastore().get<std::function<bool(joystickButtonInputs)>>("Joystick::Button");
+    joystick_button_event_func_ =
+        datastore().get<std::function<bool(joystickButtonInputs)>>("Joystick::ButtonEvent");
+    joystick_trigger_func_ = datastore().get<std::function<double(joystickAnalogicInputs)>>("Joystick::Trigger");
+    mc_rtc::log::info("[HammeringTask_Torque] Joystick EE jogging enabled.");
+  }
+
+  if(!datastore().has("Joystick::connected") || !datastore().get<bool>("Joystick::connected"))
+  {
+    if(ee_jog_enabled_ && ee_jog_task_
+       && (ee_jog_target_pose_.translation() - ee_jog_active_pose_.translation()).norm() > 1e-6)
+    {
+      ee_jog_target_pose_ = ee_jog_active_pose_;
+      ee_jog_task_->target(ee_jog_active_pose_);
+      ee_jog_task_->refVelB(sva::MotionVecd::Zero());
+      mc_rtc::log::warning("[HammeringTask_Torque] Joystick disconnected mid-jog: target frozen.");
+    }
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = false;
+    joystick_dpad_up_prev_ = false;
+    joystick_dpad_down_prev_ = false;
+    return;
+  }
+
+  // D-pad Down (rising edge): set hitting target XYZ only from current real hammer pose.
+  const bool dpad_down = datastore().has("Joystick::DownPad") && datastore().get<bool>("Joystick::DownPad");
+  if(dpad_down && !joystick_dpad_down_prev_)
+  {
+    params_.trajectory.nail_target_position = realRobot().frame(params_.hammer_head_frame).position().translation();
+    mc_rtc::log::success("[Joystick] Hitting target XYZ set: [{:.4f}, {:.4f}, {:.4f}]",
+                         params_.trajectory.nail_target_position.x(),
+                         params_.trajectory.nail_target_position.y(),
+                         params_.trajectory.nail_target_position.z());
+  }
+  joystick_dpad_down_prev_ = dpad_down;
+
+  // D-pad Up (rising edge): save current full posture as return/initial posture.
+  const bool dpad_up = datastore().has("Joystick::UpPad") && datastore().get<bool>("Joystick::UpPad");
+  if(dpad_up && !joystick_dpad_up_prev_)
+  {
+    saved_initial_posture_ = robot().mbc().q;
+    mc_rtc::log::info("[Joystick] Return posture saved from current pose.");
+  }
+  joystick_dpad_up_prev_ = dpad_up;
+
+  // A button (press edge): start hammering.
+  if(joystick_button_event_func_(joystickButtonInputs::A) && joystick_button_func_(joystickButtonInputs::A))
+  {
+    start_hammering_requested_ = true;
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = false;
+    mc_rtc::log::info("[Joystick] A pressed: start hammering requested.");
+    return;
+  }
+
+  // Jog-toggle (press edge). PS4: Share = js button 8 (enum CENTER). R2 (js 7) is
+  // reserved for the +Z "up" trigger command; on Xbox index 8 is the Guide button.
+  if(joystick_button_event_func_(joystickButtonInputs::CENTER) && joystick_button_func_(joystickButtonInputs::CENTER))
+  {
+    enable_ee_jog(!ee_jog_enabled_);
+    return;
+  }
+
+  if(!ee_jog_enabled_ || !ee_jog_task_) return;
+
+  // Y button (press edge): align target orientation with hammer normal.
+  if(joystick_button_event_func_(joystickButtonInputs::Y) && joystick_button_func_(joystickButtonInputs::Y))
+  {
+    Eigen::Vector3d y_out_world;
+    ee_jog_target_pose_.rotation() = compute_swing_strike_orientation(nail_normal_vector_world_frame, y_out_world);
+    ee_jog_task_->target(ee_jog_target_pose_);
+    ee_jog_task_->refVelB(sva::MotionVecd::Zero());
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = false;
+    mc_rtc::log::info("[Joystick] Y: EE target orientation aligned with hammer normal.");
+    return;
+  }
+
+  constexpr double kDeadzone = 0.15;
+  constexpr double kSnapBackDelay = 0.30;
+  constexpr double kMaxAngVel = 0.35;
+
+  const Eigen::Vector2d stick = joystick_stick_func_(joystickAnalogicInputs::L_STICK);
+  double sx = (stick(0) - 0.5) * 2.0;
+  double sy = (stick(1) - 0.5) * 2.0;
+  if(std::abs(sx) < kDeadzone) sx = 0.0;
+  if(std::abs(sy) < kDeadzone) sy = 0.0;
+
+  const double rt = joystick_trigger_func_(joystickAnalogicInputs::RT);
+  const double lt = joystick_trigger_func_(joystickAnalogicInputs::LT);
+  double rz = (rt < 1.0 - kDeadzone ? (1.0 - rt) : 0.0) - (lt < 1.0 - kDeadzone ? (1.0 - lt) : 0.0);
+
+  const Eigen::Vector2d rstick = joystick_stick_func_(joystickAnalogicInputs::R_STICK);
+  double rx = (rstick(0) - 0.5) * 2.0;
+  double ry = (rstick(1) - 0.5) * 2.0;
+  if(std::abs(rx) < kDeadzone) rx = 0.0;
+  if(std::abs(ry) < kDeadzone) ry = 0.0;
+
+  const double yaw = (joystick_button_func_(joystickButtonInputs::RB) ? 1.0 : 0.0)
+                     - (joystick_button_func_(joystickButtonInputs::LB) ? 1.0 : 0.0);
+
+  if(sx != 0.0 || sy != 0.0 || rz != 0.0 || rx != 0.0 || ry != 0.0 || yaw != 0.0)
+  {
+    joystick_idle_time_ = 0.0;
+    joystick_snap_back_pending_ = true;
+    ee_jog_target_pose_.translation() += Eigen::Vector3d(sx, sy, rz) * (ee_jog_max_linear_vel_ * dt);
+    ee_jog_target_pose_.translation() =
+        ee_jog_target_pose_.translation().cwiseMax(ee_jog_min_bounds_).cwiseMin(ee_jog_max_bounds_);
+    const Eigen::Matrix3d R_delta =
+        (Eigen::AngleAxisd(ry * kMaxAngVel * dt, Eigen::Vector3d::UnitX())
+         * Eigen::AngleAxisd(rx * kMaxAngVel * dt, Eigen::Vector3d::UnitY())
+         * Eigen::AngleAxisd(yaw * kMaxAngVel * dt, Eigen::Vector3d::UnitZ()))
+            .toRotationMatrix();
+    ee_jog_target_pose_.rotation() = ee_jog_target_pose_.rotation() * R_delta;
+  }
+  else if(joystick_snap_back_pending_)
+  {
+    joystick_idle_time_ += dt;
+    if(joystick_idle_time_ >= kSnapBackDelay)
+    {
+      ee_jog_target_pose_ = robot().frame(params_.hammer_head_frame).position();
+      ee_jog_active_pose_ = ee_jog_target_pose_;
+      ee_jog_task_->target(ee_jog_active_pose_);
+      ee_jog_task_->refVelB(sva::MotionVecd::Zero());
+      joystick_idle_time_ = 0.0;
+      joystick_snap_back_pending_ = false;
+    }
+  }
 }
 
 void HammeringTask_Torque::move_ee_to_retract_spot()

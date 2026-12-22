@@ -13,6 +13,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
 
   ctl.in_initial_state_ = true;
+  ctl.start_hammering_requested_ = false;
   ctl.set_sag_compensation_active(true);
   ctl.initial_return_ramp_active_ = false;
   button_clicked_ = false;
@@ -115,6 +116,17 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
   ctl.initial_return_ramp_active_ = return_ramp_active_;
 
   auto posture = ctl.getPostureTask(ctl.robot().name());
+
+  // Handle joystick / external start hammering request
+  if(ctl.start_hammering_requested_)
+  {
+    ctl.start_hammering_requested_ = false;
+    if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
+    ctl.number_of_hits = 0;
+    ctl.sequence_stop_requested_ = false;
+    ctl.ee_jog_hold_current_pose_ = false;
+    button_clicked_ = true;
+  }
 
   // Handle explicit user request to smoothly return to initial posture
   if(ctl.return_to_initial_requested_)

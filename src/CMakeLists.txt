@@ -22,8 +22,13 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+# Joystick EE jogging (header-only mc_joystick_plugin::joystick_inputs target)
+find_package(mc_joystick_plugin REQUIRED)
+target_include_directories(${PROJECT_NAME} PRIVATE ${mc_joystick_plugin_INCLUDE_DIRS})
+
 target_link_libraries(${PROJECT_NAME} PUBLIC
   mc_rtc::mc_control_fsm
+  mc_joystick_plugin::joystick_inputs
 )
 install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION "${MC_RTC_LIBDIR}"

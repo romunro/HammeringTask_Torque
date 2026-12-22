@@ -16,6 +16,7 @@
 #include <mc_tasks/lipm_stabilizer/StabilizerTask.h>
 #include <mc_tasks/lipm_stabilizer/Contact.h>
 #include <mc_filter/LowPass.h>
+#include <mc_joystick_plugin/joystick_inputs.h>
 #include <RBDyn/Jacobian.h>
 #include <RBDyn/FD.h>
 #include <RBDyn/Coriolis.h>
@@ -23,6 +24,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <functional>
 #include "api.h"
 #include "Parameters.h"
 #include "alignment/AlignmentTypes.h"
@@ -64,6 +66,7 @@ public:
   // 6-DOF End-Effector Tracker (Nail Finding)
   void enable_ee_jog(bool enable);
   void update_ee_jog_interpolation(double dt);
+  void update_ee_jog_joystick(double dt);
   Eigen::Matrix3d strike_orientation() const;
   void move_ee_to_retract_spot();
   void request_smooth_return_to_initial();
@@ -79,6 +82,7 @@ public:
   bool ee_jog_enabled_ = false;
   bool ee_jog_hold_current_pose_ = false;
   bool return_to_initial_requested_ = false;
+  bool start_hammering_requested_ = false;
   // Critically damped: D = 2*sqrt(K) with K = 120 -> D ~= 21.91 (WS-1 tuning)
   double ee_jog_stiffness_ = 120.0;
   double ee_jog_damping_ = 21.9089; // 2 * sqrt(120.0), critical damping
@@ -87,6 +91,16 @@ public:
   double ee_jog_max_angular_vel_ = 0.35; // ~20 deg/s
   Eigen::Vector3d ee_jog_min_bounds_ = {0.10, -0.20, 0.55};
   Eigen::Vector3d ee_jog_max_bounds_ = {0.75, 0.75, 1.50};
+
+  // Joystick EE jogging & shortcuts (mc_joystick_plugin)
+  std::function<Eigen::Vector2d(joystickAnalogicInputs)> joystick_stick_func_;
+  std::function<bool(joystickButtonInputs)> joystick_button_func_;
+  std::function<bool(joystickButtonInputs)> joystick_button_event_func_;
+  std::function<double(joystickAnalogicInputs)> joystick_trigger_func_;
+  double joystick_idle_time_ = 0.0;
+  bool joystick_snap_back_pending_ = false;
+  bool joystick_dpad_up_prev_ = false;
+  bool joystick_dpad_down_prev_ = false;
 
   // Initial & held posture snapshots
   std::vector<std::vector<double>> saved_initial_posture_;
