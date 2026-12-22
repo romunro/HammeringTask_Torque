@@ -14,7 +14,6 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
 
   ctl.in_initial_state_ = true;
   ctl.start_hammering_requested_ = false;
-  ctl.set_sag_compensation_active(true);
   ctl.initial_return_ramp_active_ = false;
   button_clicked_ = false;
   align_clicked_ = false;

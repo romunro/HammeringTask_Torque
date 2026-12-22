@@ -20,7 +20,6 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
   ctl.impact_detected = false;
   ctl.bertec_triggered_last_hit_ = false;
   ctl.swing_exit_reason_ = "running";
-  ctl.set_sag_compensation_active(true);
   ctl.params_.impulse.activation_height = 0.0;
 
   peak_lh_force_vec_.setZero();
@@ -119,10 +118,8 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
       [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
 
-  // Seed DOB offset from clamped static sag offset for zero step discontinuity at t=0
-  ctl.reset_tracking_feedback(true);
   ctl.nominal_bspline_pos_ = current_pos;
-  ctl.control_target_pos_ = current_pos + ctl.dynamic_comp_offset_;
+  ctl.control_target_pos_ = current_pos;
 
   // Separate TransformTask QP control input: tracks x_ctrl = x_nom(t) + comp_offset_
   transform_task_ = std::make_shared<mc_tasks::TransformTask>(
@@ -347,24 +344,15 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   if(bspline_ && transform_task_)
   {
     const double t_eval = std::clamp(total_time_elapsed_, 0.0, ctl.params_.trajectory.duration);
-    const double t_remaining = ctl.params_.trajectory.duration - total_time_elapsed_;
-    if(t_remaining <= ctl.params_.sag_comp.pre_impact_freeze_duration)
-    {
-      ctl.set_sag_compensation_active(false);
-    }
 
-    // 1. Evaluate pure open-loop B-spline reference (never modified by feedback)
+    // 1. Evaluate pure open-loop B-spline reference
     const auto res = bspline_->splev(t_eval, 2);
     const Eigen::Vector3d & x_nom = res[0];
     const Eigen::Vector3d & v_nom = res[1];
     const Eigen::Vector3d & a_nom = res[2];
 
-    // 2. Compute outer-loop tracking feedback offset from realRobot() (freezes pre-impact)
     const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
-    const Eigen::Vector3d & fb_offset = ctl.update_tracking_feedback(x_nom, v_nom, dt);
-
-    // 3. Feed separate control target (x_nom + fb_offset) to TransformTask
-    const Eigen::Vector3d x_ctrl = x_nom + fb_offset;
+    const Eigen::Vector3d & x_ctrl = x_nom;
     transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
     transform_task_->targetVel(sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom));
     Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
@@ -588,7 +576,6 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
   ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
 
-  ctl.reset_tracking_feedback(false);
   bspline_.reset();
   sampled_trajectory_.clear();
 
@@ -610,7 +597,6 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   ctl.bspline_active_ = false;
   ctl.vector_orientation_active_weight_ = 0.0;
   ctl.vector_orientation_error = 0.0;
-  ctl.set_sag_compensation_active(false);
   ctl.trajectories_executed++;
 
   if(ctl.peakTorqueConstraint)

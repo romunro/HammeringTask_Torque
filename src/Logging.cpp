@@ -77,11 +77,6 @@ void HammeringTask_Torque::add_logs()
                            : Eigen::Vector3d::Zero();
   });
 
-  logger().addLogEntry("Hammer_dob_active", this, [this]() { return sag_comp_active_ ? 1 : 0; });
-  logger().addLogEntry("Hammer_dob_static_offset", this, [this]() { return sag_comp_offset_; });
-  logger().addLogEntry("Hammer_dob_dynamic_offset", this, [this]() { return dynamic_comp_offset_; });
-  logger().addLogEntry("Hammer_dob_integral_offset", this, [this]() { return dob_integral_offset_; });
-
   logger().addLogEntry("Hammer_nail_target_position", this, [this]() { return params_.trajectory.nail_target_position; });
   logger().addLogEntry("Hammer_sim_true_nail_pos", this, [this]() { return sim_true_nail_pos_; });
   logger().addLogEntry("Hammer_swing_exit_reason", this, [this]() { return swing_exit_reason_; });
@@ -115,7 +110,6 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Hammer_retract_v_plus_active_scale", this, [this]() { return retract_v_plus_active_scale; });
 
   logger().addLogEntry("Hammer_max_arm_tracking_error", this, [this]() { return max_arm_tracking_error_; });
-  logger().addLogEntry("Hammer_max_arm_motor_current", this, [this]() { return max_arm_motor_current_; });
   logger().addLogEntry("Hammer_friction_compensation_enabled", this, [this]() { return enable_friction_compensation_; });
 
   // -------------------------------------------------------------------------

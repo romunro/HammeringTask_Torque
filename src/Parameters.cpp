@@ -410,21 +410,6 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(rConf.has("v_plus_weight")) rConf("v_plus_weight", retract.v_plus_weight);
     if(rConf.has("v_plus_duration")) rConf("v_plus_duration", retract.v_plus_duration);
   }
-
-  if(gp.has("sag_compensation"))
-  {
-    auto sc = gp("sag_compensation");
-    if(sc.has("enable")) sc("enable", sag_comp.enable);
-    if(sc.has("gain")) sc("gain", sag_comp.gain);
-    if(sc.has("filter_tau")) sc("filter_tau", sag_comp.filter_tau);
-    if(sc.has("max_offset_xy")) sc("max_offset_xy", sag_comp.max_offset_xy);
-    if(sc.has("max_offset_z")) sc("max_offset_z", sag_comp.max_offset_z);
-    if(sc.has("pre_impact_freeze_duration")) sc("pre_impact_freeze_duration", sag_comp.pre_impact_freeze_duration);
-    if(sc.has("kp")) sc("kp", sag_comp.kp);
-    if(sc.has("ki")) sc("ki", sag_comp.ki);
-    if(sc.has("vel_lead_time")) sc("vel_lead_time", sag_comp.vel_lead_time);
-    if(sc.has("dynamic_filter_tau")) sc("dynamic_filter_tau", sag_comp.dynamic_filter_tau);
-  }
 }
 
 void HammeringTask_Torque::load_parameters()

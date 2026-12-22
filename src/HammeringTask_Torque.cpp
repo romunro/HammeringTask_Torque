@@ -265,7 +265,6 @@ bool HammeringTask_Torque::run()
   hammer_tip_actual_position_vector = robot().frame(params_.hammer_head_frame).position().translation();
   hammer_tip_actual_velocity_vector = robot().frame(params_.hammer_head_frame).velocity().linear();
   hammer_tip_position_observer_error = hammer_tip_actual_position_vector - hammer_tip_actual_position_vector_realrobot;
-  update_sag_compensation(solver().dt());
 
   // Safety telemetry: left-arm tracking error and motor current
   double max_err = 0.0;
@@ -1466,58 +1465,6 @@ void HammeringTask_Torque::tare_lh_force_sensor()
                        lh_tare_offset_.force().x(), lh_tare_offset_.force().y(), lh_tare_offset_.force().z());
 }
 
-void HammeringTask_Torque::set_sag_compensation_active(bool active)
-{
-  const bool next = active && params_.sag_comp.enable;
-  if(next != sag_comp_active_)
-  {
-    sag_comp_active_ = next;
-    mc_rtc::log::info("[SagComp] {} (offset=[{:.1f}, {:.1f}, {:.1f}] mm)",
-                      sag_comp_active_ ? "ACTIVE (closed-loop outer sag)" : "FROZEN (open-loop for impact/compliant)",
-                      sag_comp_offset_.x() * 1e3, sag_comp_offset_.y() * 1e3, sag_comp_offset_.z() * 1e3);
-  }
-}
-
-void HammeringTask_Torque::update_sag_compensation(double dt)
-{
-  if(!params_.sag_comp.enable)
-  {
-    sag_comp_active_ = false;
-    sag_comp_offset_.setZero();
-    return;
-  }
-  if(!sag_comp_active_)
-  {
-    return; // Open-loop hold: zero windup during swing/impact and compliant retract
-  }
-  // Only estimate static/quasi-static gravity sag when moving slowly (< 5 cm/s) so dynamic
-  // PD servo velocity lag during fast swings NEVER corrupts the offset or drifts the B-spline.
-  if(hammer_tip_actual_velocity_vector.norm() > 0.05)
-  {
-    return;
-  }
-  Eigen::Vector3d target_off = clamp_comp_offset(
-      params_.sag_comp.gain * hammer_tip_position_observer_error,
-      params_.sag_comp.max_offset_xy,
-      params_.sag_comp.max_offset_z);
-  const double alpha = dt / (std::max(1e-3, params_.sag_comp.filter_tau) + dt);
-  sag_comp_offset_ += alpha * (target_off - sag_comp_offset_);
-}
-
-Eigen::Vector3d HammeringTask_Torque::clamp_comp_offset(const Eigen::Vector3d & v, double max_xy, double max_z)
-{
-  Eigen::Vector3d out = v;
-  const double xy_norm = std::hypot(out.x(), out.y());
-  if(xy_norm > max_xy && xy_norm > 1e-9)
-  {
-    const double scale = max_xy / xy_norm;
-    out.x() *= scale;
-    out.y() *= scale;
-  }
-  out.z() = std::clamp(out.z(), -max_z, max_z);
-  return out;
-}
-
 Eigen::Matrix3d HammeringTask_Torque::compute_swing_strike_orientation(const Eigen::Vector3d & n_world,
                                                                        Eigen::Vector3d & y_out_world) const
 {
@@ -1560,54 +1507,4 @@ double HammeringTask_Torque::compute_vector_orientation_error() const
   const Eigen::Vector3d target_dir = (-nail_normal_vector_world_frame).normalized();
   const Eigen::Vector3d actual_dir = (R.transpose() * normal_vector_to_align_in_hammerhead_frame).normalized();
   return std::acos(std::clamp(target_dir.dot(actual_dir), -1.0, 1.0));
-}
-
-void HammeringTask_Torque::reset_tracking_feedback(bool seed_from_static)
-{
-  const bool seed = seed_from_static && params_.sag_comp.enable;
-  dob_integral_offset_ = (seed && params_.sag_comp.ki > 0.0)
-                             ? clamp_comp_offset(sag_comp_offset_,
-                                                 0.5 * params_.sag_comp.max_offset_xy,
-                                                 0.5 * params_.sag_comp.max_offset_z)
-                             : Eigen::Vector3d::Zero();
-  dynamic_comp_offset_ = seed
-                             ? clamp_comp_offset(sag_comp_offset_,
-                                                 params_.sag_comp.max_offset_xy,
-                                                 params_.sag_comp.max_offset_z)
-                             : Eigen::Vector3d::Zero();
-}
-
-const Eigen::Vector3d & HammeringTask_Torque::update_tracking_feedback(const Eigen::Vector3d & x_nom,
-                                                                       const Eigen::Vector3d & v_nom,
-                                                                       double dt)
-{
-  if(!params_.sag_comp.enable)
-  {
-    dob_integral_offset_.setZero();
-    dynamic_comp_offset_.setZero();
-    return dynamic_comp_offset_;
-  }
-  if(sag_comp_active_)
-  {
-    // Outer-loop real-robot tracking feedback (BaselineWalkingController pattern):
-    // drives x_real -> x_nom via PI feedback on e_nom = x_nom - x_real + open-loop velocity lead.
-    const Eigen::Vector3d e_nom = x_nom - hammer_tip_actual_position_vector_realrobot;
-    if(params_.sag_comp.ki > 0.0)
-    {
-      dob_integral_offset_ = clamp_comp_offset(
-          dob_integral_offset_ + params_.sag_comp.ki * e_nom * dt,
-          0.5 * params_.sag_comp.max_offset_xy,
-          0.5 * params_.sag_comp.max_offset_z);
-    }
-    else
-    {
-      dob_integral_offset_.setZero();
-    }
-    dynamic_comp_offset_ = clamp_comp_offset(
-        params_.sag_comp.kp * e_nom + dob_integral_offset_ + params_.sag_comp.vel_lead_time * v_nom,
-        params_.sag_comp.max_offset_xy,
-        params_.sag_comp.max_offset_z);
-  }
-  // Frozen pre-impact (sag_comp_active_ == false): hold dynamic_comp_offset_ constant
-  return dynamic_comp_offset_;
 }

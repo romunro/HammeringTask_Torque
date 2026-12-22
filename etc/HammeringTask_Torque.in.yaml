@@ -191,17 +191,6 @@ global_controller_params:
     sim_target_offset: [0.0, 0.0, 0.0]
     tangential_ratio_threshold: 0.85
     max_impact_lateral_vel: 0.05
-  sag_compensation:
-    enable: true
-    gain: 0.8
-    filter_tau: 0.15
-    max_offset_xy: 0.030
-    max_offset_z: 0.035
-    pre_impact_freeze_duration: 0.025
-    kp: 1.0
-    ki: 1.5
-    vel_lead_time: 0.010
-    dynamic_filter_tau: 0.035
   mass_maximization:
     weight: 0.50
     stiffness: 10.0

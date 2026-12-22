@@ -181,7 +181,6 @@ void HammeringRetract::configure(const mc_rtc::Configuration & /*config*/)
 void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.set_sag_compensation_active(false);
 
   total_time_elapsed_ = 0.0;
   settle_timer_ = 0.0;
@@ -370,7 +369,6 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
 bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.set_sag_compensation_active(false);
   double dt = ctl.solver().dt();
   total_time_elapsed_ += dt;
 
@@ -545,7 +543,6 @@ bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 void HammeringRetract::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.set_sag_compensation_active(false);
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
 
   if(left_arm_vel_task_)

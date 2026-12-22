@@ -10,7 +10,6 @@ void HammeringAlignMeasure::configure(const mc_rtc::Configuration &)
 void HammeringAlignMeasure::start(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.set_sag_compensation_active(false);
   elapsed_ = 0.0;
   capture_duration_ = std::max(0.04, ctl.params_.alignment.impulse_window_ms * 1e-3 + 0.020);
 

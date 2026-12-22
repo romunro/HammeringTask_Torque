@@ -737,40 +737,7 @@ void HammeringTask_Torque::addToGUI()
       })
   );
 
-  // 7. Outer-Loop Tracking Feedback (Reference Correction)
-  this->gui()->addElement({"Hammering task", "Tracking Feedback"},
-    mc_rtc::gui::Checkbox("Enable Tracking Feedback",
-      [this]() { return params_.sag_comp.enable; },
-      [this]() {
-        params_.sag_comp.enable = !params_.sag_comp.enable;
-        if(!params_.sag_comp.enable) set_sag_compensation_active(false);
-      }),
-    mc_rtc::gui::Label("Feedback State", [this]() { return sag_comp_active_ ? "ACTIVE (closed-loop)" : "FROZEN (open-loop)"; }),
-    mc_rtc::gui::NumberInput("Feedback Kp (Tracking)",
-      [this]() { return params_.sag_comp.kp; },
-      [this](double v) { params_.sag_comp.kp = std::clamp(v, 0.0, 3.0); }),
-    mc_rtc::gui::NumberInput("Feedback Ki (Integral)",
-      [this]() { return params_.sag_comp.ki; },
-      [this](double v) { params_.sag_comp.ki = std::clamp(v, 0.0, 10.0); }),
-    mc_rtc::gui::NumberInput("Velocity Lead [s]",
-      [this]() { return params_.sag_comp.vel_lead_time; },
-      [this](double v) { params_.sag_comp.vel_lead_time = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("Pre-Impact Freeze [s]",
-      [this]() { return params_.sag_comp.pre_impact_freeze_duration; },
-      [this](double v) { params_.sag_comp.pre_impact_freeze_duration = std::clamp(v, 0.0, 0.5); }),
-    mc_rtc::gui::NumberInput("Max Offset XY [m]",
-      [this]() { return params_.sag_comp.max_offset_xy; },
-      [this](double v) { params_.sag_comp.max_offset_xy = std::max(0.0, v); }),
-    mc_rtc::gui::NumberInput("Max Offset Z [m]",
-      [this]() { return params_.sag_comp.max_offset_z; },
-      [this](double v) { params_.sag_comp.max_offset_z = std::max(0.0, v); }),
-    mc_rtc::gui::ArrayLabel("Static Sag Offset [mm]", {"x", "y", "z"},
-      [this]() -> Eigen::Vector3d { return sag_comp_offset_ * 1e3; }),
-    mc_rtc::gui::ArrayLabel("Feedback Offset [mm]", {"x", "y", "z"},
-      [this]() -> Eigen::Vector3d { return dynamic_comp_offset_ * 1e3; }),
-    mc_rtc::gui::ArrayLabel("Integral Offset [mm]", {"x", "y", "z"},
-      [this]() -> Eigen::Vector3d { return dob_integral_offset_ * 1e3; })
-  );
+  // 7. Outer-Loop Tracking Feedback removed
 
   this->gui()->addElement({"Force Sensors"},
     mc_rtc::gui::ArrayLabel("LH Raw Force [N]", {"fx", "fy", "fz"}, [this]() { return lh_wrench_raw_.force(); }),

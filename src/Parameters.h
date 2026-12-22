@@ -216,23 +216,6 @@ struct RetractParams
   double v_plus_duration = 0.20;   // Smooth cosine decay & handoff duration [s]
 };
 
-struct SagCompensationParams
-{
-  bool enable = true;
-  double gain = 0.8;                        // Fraction of (cmd - real) sag to compensate [0..1]
-  double filter_tau = 0.15;                 // Low-pass filter time constant [s]
-  double max_offset_xy = 0.020;             // Clamp XY compensation [m]
-  double max_offset_z = 0.025;              // Clamp Z compensation [m]
-  double pre_impact_freeze_duration = 0.08; // Go open-loop this long [s] before expected impact (>= 50ms impact + lag)
-
-  // Dynamic Disturbance Observer (DOB) lag compensation:
-  //   kp * (x_cmd - x_real) + integral(ki * (x_nom - x_real)) + vel_lead_time * v_nom
-  double kp = 0.95;                         // Proportional gain on (x_cmd - x_real) servo lag [0..1)
-  double ki = 1.5;                          // Integral gain on true tracking error (x_nom - x_real) [1/s]
-  double vel_lead_time = 0.020;             // Reference-velocity lead feedforward time constant [s]
-  double dynamic_filter_tau = 0.025;        // Low-pass filter time constant on dynamic DOB offset [s]
-};
-
 struct ControllerParams
 {
   std::string control_mode = "Position";
@@ -262,7 +245,6 @@ struct ControllerParams
   FrictionParams friction;
   RetractParams retract;
   AlignmentParams alignment;
-  SagCompensationParams sag_comp;
 
   void load(const mc_rtc::Configuration & config);
 };

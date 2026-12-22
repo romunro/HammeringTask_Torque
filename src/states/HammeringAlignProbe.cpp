@@ -19,7 +19,6 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
   total_time_elapsed_ = 0.0;
   ctl.impact_detected = false;
   ctl.swing_exit_reason_ = "probing";
-  ctl.set_sag_compensation_active(true);
   ctl.wrench_analyzer_.reset();
 
   if(ctl.ee_jog_enabled_)
@@ -70,9 +69,8 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
     mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
       [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
 
-  ctl.reset_tracking_feedback(true);
   ctl.nominal_bspline_pos_ = current_pos;
-  ctl.control_target_pos_ = current_pos + ctl.dynamic_comp_offset_;
+  ctl.control_target_pos_ = current_pos;
 
   // Separate TransformTask QP control input: tracks x_ctrl = x_nom(t) + comp_offset_
   transform_task_ = std::make_shared<mc_tasks::TransformTask>(
@@ -168,11 +166,6 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
   if(bspline_ && transform_task_)
   {
     const double t_eval = std::clamp(total_time_elapsed_, 0.0, ctl.params_.alignment.probe_duration);
-    const double t_remaining = ctl.params_.alignment.probe_duration - total_time_elapsed_;
-    if(t_remaining <= ctl.params_.sag_comp.pre_impact_freeze_duration)
-    {
-      ctl.set_sag_compensation_active(false);
-    }
 
     const auto res = bspline_->splev(t_eval, 2);
     const Eigen::Vector3d & x_nom = res[0];
@@ -180,9 +173,7 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
     const Eigen::Vector3d & a_nom = res[2];
 
     const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
-    const Eigen::Vector3d & fb_offset = ctl.update_tracking_feedback(x_nom, v_nom, dt);
-
-    const Eigen::Vector3d x_ctrl = x_nom + fb_offset;
+    const Eigen::Vector3d & x_ctrl = x_nom;
     transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
     transform_task_->targetVel(sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom));
     Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
@@ -274,7 +265,6 @@ void HammeringAlignProbe::teardown(mc_control::fsm::Controller & ctl_)
   ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
   ctl.logger().removeLogEntry("bspline_approach_waypoint");
 
-  ctl.reset_tracking_feedback(false);
   bspline_.reset();
   sampled_trajectory_.clear();
 
@@ -296,7 +286,6 @@ void HammeringAlignProbe::teardown(mc_control::fsm::Controller & ctl_)
   ctl.bspline_active_ = false;
   ctl.vector_orientation_active_weight_ = 0.0;
   ctl.vector_orientation_error = 0.0;
-  ctl.set_sag_compensation_active(false);
 
   if(ctl.peakTorqueConstraint && ctl.peak_torque_cbf_active)
   {
