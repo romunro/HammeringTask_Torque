@@ -27,6 +27,25 @@ void HammeringTask_Torque::add_logs()
   logger().addLogEntry("Sensors_NailForceSensor_force", this, [this]() { return sim_nail_wrench_.force(); });
   logger().addLogEntry("Sensors_NailForceSensor_force_norm", this, [this]() { return sim_nail_wrench_.force().norm(); });
 
+  logger().addLogEntry("Sensors_HammerImu_connected", this, [this]() { return hammer_imu_sample_.received ? 1 : 0; });
+  logger().addLogEntry("Sensors_HammerImu_stale", this, [this]() { return hammer_imu_stale_ ? 1 : 0; });
+  logger().addLogEntry("Sensors_HammerImu_age_ms", this, [this]() { return hammer_imu_age_ms_; });
+  logger().addLogEntry("Sensors_HammerImu_seq", this, [this]() { return hammer_imu_sample_.seq; });
+  logger().addLogEntry("Sensors_HammerImu_stamp", this, [this]() { return hammer_imu_sample_.stamp_sec; });
+  logger().addLogEntry("Sensors_HammerImu_frame_id", this, [this]() -> const std::string & {
+    return hammer_imu_sample_.frame_id;
+  });
+  logger().addLogEntry("Sensors_HammerImu_orientation", this, [this]() { return hammer_imu_sample_.orientation; });
+  logger().addLogEntry("Sensors_HammerImu_angular_velocity", this, [this]() {
+    return hammer_imu_sample_.angular_velocity;
+  });
+  logger().addLogEntry("Sensors_HammerImu_linear_acceleration", this, [this]() {
+    return hammer_imu_sample_.linear_acceleration;
+  });
+  logger().addLogEntry("Sensors_HammerImu_linear_acceleration_norm", this, [this]() {
+    return hammer_imu_sample_.linear_acceleration.norm();
+  });
+
   logger().addLogEntry("Sensors_FloatingBase_position", this, [this]() {
     return floatingBaseSensor_ ? floatingBaseSensor_->position() : Eigen::Vector3d::Zero();
   });

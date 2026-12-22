@@ -27,6 +27,7 @@
 #include <functional>
 #include "api.h"
 #include "Parameters.h"
+#include "HammerImuSubscriber.h"
 #include "alignment/AlignmentTypes.h"
 #include "alignment/ImpactWrenchAnalyzer.h"
 #include "alignment/AlignmentUpdater.h"
@@ -156,6 +157,13 @@ public:
   double last_impact_lh_force_norm_ = 0.0;
   Eigen::Vector3d last_impact_bertec_force_vec_ = Eigen::Vector3d::Zero();
   double last_impact_bertec_force_norm_ = 0.0;
+
+  // Hammer-mounted ROS2 IMU telemetry (logging only; not used for swing exit yet)
+  std::unique_ptr<HammerImuSubscriber> hammer_imu_sub_;
+  HammerImuSample hammer_imu_sample_;
+  double hammer_imu_age_ms_ = -1.0;
+  bool hammer_imu_stale_ = true;
+  bool hammer_imu_verified_ = false;
 
   // Safety telemetry
   double max_arm_tracking_error_ = 0.0;

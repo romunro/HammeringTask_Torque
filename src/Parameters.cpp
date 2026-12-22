@@ -77,6 +77,14 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(m.has("max_number_of_hits")) m("max_number_of_hits", impact.max_hits);
   }
 
+  if(gp.has("hammer_imu"))
+  {
+    auto imu = gp("hammer_imu");
+    if(imu.has("enable")) imu("enable", hammer_imu.enable);
+    if(imu.has("topic")) imu("topic", hammer_imu.topic);
+    if(imu.has("stale_timeout_ms")) imu("stale_timeout_ms", hammer_imu.stale_timeout_ms);
+  }
+
   if(gp.has("safety"))
   {
     auto s = gp("safety");

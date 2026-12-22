@@ -208,6 +208,12 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
   sim_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
   joint_friction_torques_.assign(robot().refJointOrder().size(), 0.0);
 
+  if(params_.hammer_imu.enable)
+  {
+    hammer_imu_sub_ = std::make_unique<HammerImuSubscriber>();
+    hammer_imu_sub_->start(params_.hammer_imu.topic);
+  }
+
   add_logs();
   addToGUI();
   mc_rtc::log::success("HammeringTask_Torque initialized in {} mode with active LIPM stabilizer (foot dof=[0,0,1,1,1,0]).",
@@ -245,6 +251,25 @@ bool HammeringTask_Torque::run()
           "LeftHandForceSensor (and simulation NailForceSensor if in MuJoCo).");
     }
     bertec_verified_ = true;
+  }
+
+  // Poll hammer-mounted ROS2 IMU (non-blocking; logging only, not used for swing exit)
+  if(hammer_imu_sub_)
+  {
+    hammer_imu_sub_->poll(hammer_imu_sample_);
+    hammer_imu_age_ms_ = HammerImuSubscriber::age_ms(hammer_imu_sample_);
+    hammer_imu_stale_ = !hammer_imu_sample_.received || (hammer_imu_age_ms_ > params_.hammer_imu.stale_timeout_ms);
+    if(!hammer_imu_verified_)
+    {
+      if(!hammer_imu_sample_.received)
+      {
+        mc_rtc::log::warning(
+            "[HammeringTask_Torque] Hammer IMU '{}' has not published yet. Continuing normally (logging will populate "
+            "automatically when the sensor appears on the ROS2 network).",
+            params_.hammer_imu.topic);
+      }
+      hammer_imu_verified_ = true;
+    }
   }
   sim_nail_sensor_connected_ = false;
   sim_nail_wrench_ = sva::ForceVecd::Zero();

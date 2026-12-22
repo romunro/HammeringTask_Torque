@@ -164,6 +164,13 @@ struct PeakTorqueCBFParams
   std::map<std::string, double> impact_limits;
 };
 
+struct HammerImuParams
+{
+  bool enable = true;
+  std::string topic = "/olive/olixSense/x1/id001/imu";
+  double stale_timeout_ms = 100.0;
+};
+
 struct ImpactDetectionParams
 {
   double nail_force_threshold = 100.0;
@@ -268,6 +275,7 @@ struct ControllerParams
   RetractParams retract;
   AlignmentParams alignment;
   MobilityOptParams mobility;
+  HammerImuParams hammer_imu;
 
   void load(const mc_rtc::Configuration & config);
 };

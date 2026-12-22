@@ -198,6 +198,10 @@ global_controller_params:
     min_target_z: 0.70
     early_exit_max_distance: 0.20
     max_number_of_hits: 1
+  hammer_imu:
+    enable: true
+    topic: /olive/olixSense/x1/id001/imu
+    stale_timeout_ms: 100.0
   safety:
     enable_tracking_error_guard: false
     max_arm_tracking_error: 0.20

@@ -1,5 +1,6 @@
 set(controller_SRC
   HammeringTask_Torque.cpp
+  HammerImuSubscriber.cpp
   Parameters.cpp
   Logging.cpp
   GUI.cpp
@@ -10,6 +11,7 @@ set(controller_SRC
 
 set(controller_HDR
   HammeringTask_Torque.h
+  HammerImuSubscriber.h
   Parameters.h
 )
 
@@ -39,9 +41,17 @@ install(TARGETS ${PROJECT_NAME}
 add_controller(${PROJECT_NAME}_controller lib.cpp "")
 find_package(visualization_msgs REQUIRED)
 find_package(ament_cmake REQUIRED)
+find_package(rclcpp QUIET)
+find_package(sensor_msgs QUIET)
 
 target_link_libraries(${PROJECT_NAME}_controller PUBLIC ${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC mc_rtc::mc_rtc_ros ${catkin_LIBRARIES})
+if(rclcpp_FOUND AND sensor_msgs_FOUND)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE HAMMER_HAS_ROS2_IMU=1)
+  ament_target_dependencies(${PROJECT_NAME} PUBLIC rclcpp sensor_msgs)
+else()
+  message(WARNING "rclcpp or sensor_msgs not found; HammerImuSubscriber will be compiled as a no-op.")
+endif()
 
 add_executable(test_peak_torque_cbf ${CMAKE_CURRENT_SOURCE_DIR}/../test/test_peak_torque_cbf.cpp)
 target_link_libraries(test_peak_torque_cbf PRIVATE ${PROJECT_NAME})
