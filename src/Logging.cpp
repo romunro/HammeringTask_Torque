@@ -101,6 +101,10 @@ void HammeringTask_Torque::add_logs()
     return bspline_active_ ? Eigen::Vector3d(control_target_pos_ - hammer_tip_actual_position_vector)
                            : Eigen::Vector3d::Zero();
   });
+  logger().addLogEntry("Hammer_outer_offset_active", this, [this]() { return outer_offset_active_ ? 1 : 0; });
+  logger().addLogEntry("Hammer_outer_offset", this, [this]() { return outer_offset_; });
+  logger().addLogEntry("Hammer_outer_offset_integral", this, [this]() { return outer_offset_integral_; });
+  logger().addLogEntry("Hammer_outer_offset_e_filt", this, [this]() { return outer_offset_e_filt_; });
 
   logger().addLogEntry("Hammer_nail_target_position", this, [this]() { return params_.trajectory.nail_target_position; });
   logger().addLogEntry("Hammer_sim_true_nail_pos", this, [this]() { return sim_true_nail_pos_; });

@@ -817,7 +817,49 @@ void HammeringTask_Torque::addToGUI()
       })
   );
 
-  // 7. Outer-Loop Tracking Feedback removed
+  // 7. Option C: Low-Bandwidth Outer-Loop Reference Offset
+  this->gui()->addElement({"Hammering task", "Outer-Loop Offset (Option C)"},
+    mc_rtc::gui::Checkbox("Enable Outer-Loop Offset",
+      [this]() { return params_.outer_offset.enable; },
+      [this]() {
+        params_.outer_offset.enable = !params_.outer_offset.enable;
+        if(!params_.outer_offset.enable) reset_outer_loop_offset(false);
+      }),
+    mc_rtc::gui::Checkbox("XY Only (Zero Z Offset)",
+      [this]() { return params_.outer_offset.xy_only; },
+      [this]() { params_.outer_offset.xy_only = !params_.outer_offset.xy_only; }),
+    mc_rtc::gui::Label("State", [this]() { return outer_offset_active_ ? "ACTIVE (low-BW LPF)" : "FROZEN / IDLE"; }),
+    mc_rtc::gui::NumberInput("Kp (on LPF error)",
+      [this]() { return params_.outer_offset.kp; },
+      [this](double v) { params_.outer_offset.kp = std::clamp(v, 0.0, 1.5); }),
+    mc_rtc::gui::NumberInput("Ki (on LPF error) [1/s]",
+      [this]() { return params_.outer_offset.ki; },
+      [this](double v) { params_.outer_offset.ki = std::clamp(v, 0.0, 5.0); }),
+    mc_rtc::gui::NumberInput("LPF Time Constant tau [s]",
+      [this]() { return params_.outer_offset.filter_tau; },
+      [this](double v) { params_.outer_offset.filter_tau = std::clamp(v, 0.02, 1.0); }),
+    mc_rtc::gui::NumberInput("Max Slew Rate [m/s]",
+      [this]() { return params_.outer_offset.max_rate; },
+      [this](double v) { params_.outer_offset.max_rate = std::clamp(v, 0.005, 0.25); }),
+    mc_rtc::gui::NumberInput("Max Offset XY [m]",
+      [this]() { return params_.outer_offset.max_offset_xy; },
+      [this](double v) { params_.outer_offset.max_offset_xy = std::clamp(v, 0.0, 0.05); }),
+    mc_rtc::gui::NumberInput("Max Offset Z [m]",
+      [this]() { return params_.outer_offset.max_offset_z; },
+      [this](double v) { params_.outer_offset.max_offset_z = std::clamp(v, 0.0, 0.05); }),
+    mc_rtc::gui::NumberInput("Pre-Impact Freeze Time [s]",
+      [this]() { return params_.outer_offset.pre_impact_freeze_duration; },
+      [this](double v) { params_.outer_offset.pre_impact_freeze_duration = std::clamp(v, 0.0, 0.5); }),
+    mc_rtc::gui::NumberInput("Pre-Impact Freeze Height [m]",
+      [this]() { return params_.outer_offset.pre_impact_freeze_height; },
+      [this](double v) { params_.outer_offset.pre_impact_freeze_height = std::clamp(v, 0.0, 0.2); }),
+    mc_rtc::gui::ArrayLabel("Filtered Error e_filt [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return outer_offset_e_filt_ * 1e3; }),
+    mc_rtc::gui::ArrayLabel("Integral Offset [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return outer_offset_integral_ * 1e3; }),
+    mc_rtc::gui::ArrayLabel("Applied Offset [mm]", {"x", "y", "z"},
+      [this]() -> Eigen::Vector3d { return outer_offset_ * 1e3; })
+  );
 
   this->gui()->addElement({"Force Sensors"},
     mc_rtc::gui::ArrayLabel("LH Raw Force [N]", {"fx", "fy", "fz"}, [this]() { return lh_wrench_raw_.force(); }),

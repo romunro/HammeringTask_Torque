@@ -118,6 +118,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
       [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
 
+  ctl.reset_outer_loop_offset(true);
   ctl.nominal_bspline_pos_ = current_pos;
   ctl.control_target_pos_ = current_pos;
 
@@ -387,6 +388,13 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
   if(bspline_ && transform_task_)
   {
     const double t_eval = std::clamp(total_time_elapsed_, 0.0, ctl.params_.trajectory.duration);
+    const double t_remaining = ctl.params_.trajectory.duration - total_time_elapsed_;
+    const double height_above_nail = ctl.hammer_tip_actual_position_vector_realrobot.z() - nail_point_.z();
+    if(t_remaining <= ctl.params_.outer_offset.pre_impact_freeze_duration
+       || (downswing_detected_ && height_above_nail <= ctl.params_.outer_offset.pre_impact_freeze_height))
+    {
+      ctl.freeze_outer_loop_offset();
+    }
 
     // 1. Evaluate pure open-loop B-spline reference
     const auto res = bspline_->splev(t_eval, 2);
@@ -394,8 +402,10 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
     const Eigen::Vector3d & v_nom = res[1];
     const Eigen::Vector3d & a_nom = res[2];
 
+    // 2. Low-bandwidth outer-loop offset (QP velocity & acceleration remain 100% open-loop)
     const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
-    const Eigen::Vector3d & x_ctrl = x_nom;
+    const Eigen::Vector3d & fb_offset = ctl.update_outer_loop_offset(x_nom, dt);
+    const Eigen::Vector3d x_ctrl = x_nom + fb_offset;
     transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
     transform_task_->targetVel(sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom));
     Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
@@ -621,6 +631,7 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
   ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
   ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
 
+  ctl.reset_outer_loop_offset(false);
   bspline_.reset();
   sampled_trajectory_.clear();
 

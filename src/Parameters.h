@@ -245,6 +245,21 @@ struct MobilityOptParams
   bool show_ellipsoid = false;            // Initial toggle for Mobility Ellipsoid RViz/GUI debug visual
 };
 
+struct OuterOffsetParams
+{
+  bool enable = true;
+  double kp = 0.30;                         // Low proportional gain on LPF'd (x_nom - x_real) [0..1]
+  double ki = 0.50;                         // Slow integral gain on LPF'd (x_nom - x_real) [1/s]
+  double filter_tau = 0.12;                 // 1st-order LPF time constant [s] (~1.3 Hz cutoff)
+  double max_rate = 0.04;                   // Slew-rate limit on offset change [m/s] (0.2 mm/tick @ 200 Hz)
+  double max_offset_xy = 0.020;             // Hard clamp on XY offset norm [m]
+  double max_offset_z = 0.020;              // Hard clamp on |Z| offset [m]
+  double max_integral_ratio = 0.60;         // Anti-windup clamp fraction of max_offset
+  bool xy_only = false;                     // If true, zero out Z offset (compensate XY sag only)
+  double pre_impact_freeze_duration = 0.08; // Freeze offset this long before nominal impact [s]
+  double pre_impact_freeze_height = 0.04;   // Also freeze on downswing when x_real.z - nail.z <= height [m]
+};
+
 struct ControllerParams
 {
   std::string control_mode = "Position";
@@ -274,6 +289,7 @@ struct ControllerParams
   FrictionParams friction;
   RetractParams retract;
   AlignmentParams alignment;
+  OuterOffsetParams outer_offset;
   MobilityOptParams mobility;
   HammerImuParams hammer_imu;
 

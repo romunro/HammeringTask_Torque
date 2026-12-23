@@ -374,6 +374,22 @@ void ControllerParams::load(const mc_rtc::Configuration & config)
     if(al.has("max_impact_lateral_vel")) al("max_impact_lateral_vel", alignment.max_impact_lateral_vel);
   }
 
+  if(gp.has("outer_loop_offset"))
+  {
+    auto oo = gp("outer_loop_offset");
+    if(oo.has("enable")) oo("enable", outer_offset.enable);
+    if(oo.has("kp")) oo("kp", outer_offset.kp);
+    if(oo.has("ki")) oo("ki", outer_offset.ki);
+    if(oo.has("filter_tau")) oo("filter_tau", outer_offset.filter_tau);
+    if(oo.has("max_rate")) oo("max_rate", outer_offset.max_rate);
+    if(oo.has("max_offset_xy")) oo("max_offset_xy", outer_offset.max_offset_xy);
+    if(oo.has("max_offset_z")) oo("max_offset_z", outer_offset.max_offset_z);
+    if(oo.has("max_integral_ratio")) oo("max_integral_ratio", outer_offset.max_integral_ratio);
+    if(oo.has("xy_only")) oo("xy_only", outer_offset.xy_only);
+    if(oo.has("pre_impact_freeze_duration")) oo("pre_impact_freeze_duration", outer_offset.pre_impact_freeze_duration);
+    if(oo.has("pre_impact_freeze_height")) oo("pre_impact_freeze_height", outer_offset.pre_impact_freeze_height);
+  }
+
   if(gp.has("mass_maximization"))
   {
     auto mm = gp("mass_maximization");

@@ -280,6 +280,18 @@ global_controller_params:
     sim_target_offset: [0.0, 0.0, 0.0]
     tangential_ratio_threshold: 0.85
     max_impact_lateral_vel: 0.05
+  outer_loop_offset:
+    enable: true
+    kp: 0.30
+    ki: 0.50
+    filter_tau: 0.12
+    max_rate: 0.04
+    max_offset_xy: 0.020
+    max_offset_z: 0.020
+    max_integral_ratio: 0.60
+    xy_only: false
+    pre_impact_freeze_duration: 0.08
+    pre_impact_freeze_height: 0.04
   mass_maximization:
     weight: 0.50
     stiffness: 10.0

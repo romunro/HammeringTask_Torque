@@ -1744,3 +1744,106 @@ double HammeringTask_Torque::compute_vector_orientation_error() const
   const Eigen::Vector3d actual_dir = (R.transpose() * normal_vector_to_align_in_hammerhead_frame).normalized();
   return std::acos(std::clamp(target_dir.dot(actual_dir), -1.0, 1.0));
 }
+
+Eigen::Vector3d HammeringTask_Torque::clamp_offset_xyz(const Eigen::Vector3d & v, double max_xy, double max_z)
+{
+  Eigen::Vector3d out = v;
+  const double xy_norm = std::hypot(out.x(), out.y());
+  if(xy_norm > max_xy && xy_norm > 1e-9)
+  {
+    const double scale = max_xy / xy_norm;
+    out.x() *= scale;
+    out.y() *= scale;
+  }
+  out.z() = std::clamp(out.z(), -max_z, max_z);
+  return out;
+}
+
+void HammeringTask_Torque::reset_outer_loop_offset(bool active)
+{
+  outer_offset_active_ = active && params_.outer_offset.enable;
+  outer_offset_.setZero();
+  outer_offset_integral_.setZero();
+  outer_offset_e_filt_.setZero();
+}
+
+void HammeringTask_Torque::freeze_outer_loop_offset()
+{
+  if(outer_offset_active_)
+  {
+    outer_offset_active_ = false;
+    mc_rtc::log::info("[OuterOffset] Frozen pre-impact at [{:+.1f}, {:+.1f}, {:+.1f}] mm",
+                      outer_offset_.x() * 1e3, outer_offset_.y() * 1e3, outer_offset_.z() * 1e3);
+  }
+}
+
+const Eigen::Vector3d & HammeringTask_Torque::update_outer_loop_offset(const Eigen::Vector3d & x_nom, double dt)
+{
+  const auto & p = params_.outer_offset;
+  if(!p.enable)
+  {
+    outer_offset_active_ = false;
+    outer_offset_.setZero();
+    outer_offset_integral_.setZero();
+    outer_offset_e_filt_.setZero();
+    return outer_offset_;
+  }
+  if(!outer_offset_active_)
+  {
+    // Frozen pre-impact: hold last offset constant (zero windup, zero step)
+    return outer_offset_;
+  }
+
+  // 1. True nominal tracking error e_raw = x_nom - x_real (NOT positive-feedback x_cmd - x_real)
+  Eigen::Vector3d e_raw = x_nom - hammer_tip_actual_position_vector_realrobot;
+  if(p.xy_only)
+  {
+    e_raw.z() = 0.0;
+  }
+
+  // 2. Low-pass filter error BEFORE PI feedback so encoder/observer noise (> ~1-2 Hz) is attenuated
+  const double tau = std::max(1e-3, p.filter_tau);
+  const double alpha = dt / (tau + dt);
+  outer_offset_e_filt_ += alpha * (e_raw - outer_offset_e_filt_);
+  if(p.xy_only)
+  {
+    outer_offset_e_filt_.z() = 0.0;
+  }
+
+  // 3. Slow anti-windup integral on filtered error
+  const double max_z = p.xy_only ? 0.0 : p.max_offset_z;
+  const double int_ratio = std::clamp(p.max_integral_ratio, 0.0, 1.0);
+  if(p.ki > 0.0)
+  {
+    outer_offset_integral_ = clamp_offset_xyz(
+        outer_offset_integral_ + p.ki * outer_offset_e_filt_ * dt,
+        int_ratio * p.max_offset_xy,
+        int_ratio * max_z);
+  }
+  else
+  {
+    outer_offset_integral_.setZero();
+  }
+
+  // 4. Desired clamped PI offset + slew-rate limiter for smooth, jerk-free target evolution
+  const Eigen::Vector3d target_off = clamp_offset_xyz(
+      p.kp * outer_offset_e_filt_ + outer_offset_integral_,
+      p.max_offset_xy,
+      max_z);
+  const double max_step = std::max(1e-4, p.max_rate) * dt;
+  const Eigen::Vector3d delta = target_off - outer_offset_;
+  const double delta_norm = delta.norm();
+  if(delta_norm > max_step && delta_norm > 1e-12)
+  {
+    outer_offset_ += delta * (max_step / delta_norm);
+  }
+  else
+  {
+    outer_offset_ = target_off;
+  }
+  if(p.xy_only)
+  {
+    outer_offset_.z() = 0.0;
+  }
+  return outer_offset_;
+}

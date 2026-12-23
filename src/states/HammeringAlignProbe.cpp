@@ -69,6 +69,7 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
     mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
       [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
 
+  ctl.reset_outer_loop_offset(true);
   ctl.nominal_bspline_pos_ = current_pos;
   ctl.control_target_pos_ = current_pos;
 
@@ -166,6 +167,13 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
   if(bspline_ && transform_task_)
   {
     const double t_eval = std::clamp(total_time_elapsed_, 0.0, ctl.params_.alignment.probe_duration);
+    const double t_remaining = ctl.params_.alignment.probe_duration - total_time_elapsed_;
+    const double height_above_nail = ctl.hammer_tip_actual_position_vector_realrobot.z() - nail_point_.z();
+    if(t_remaining <= ctl.params_.outer_offset.pre_impact_freeze_duration
+       || (downswing_detected_ && height_above_nail <= ctl.params_.outer_offset.pre_impact_freeze_height))
+    {
+      ctl.freeze_outer_loop_offset();
+    }
 
     const auto res = bspline_->splev(t_eval, 2);
     const Eigen::Vector3d & x_nom = res[0];
@@ -173,7 +181,8 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
     const Eigen::Vector3d & a_nom = res[2];
 
     const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
-    const Eigen::Vector3d & x_ctrl = x_nom;
+    const Eigen::Vector3d & fb_offset = ctl.update_outer_loop_offset(x_nom, dt);
+    const Eigen::Vector3d x_ctrl = x_nom + fb_offset;
     transform_task_->target(sva::PTransformd(strike_rot_, x_ctrl));
     transform_task_->targetVel(sva::MotionVecd(Eigen::Vector3d::Zero(), v_nom));
     Eigen::Vector6d refAcc = Eigen::Vector6d::Zero();
@@ -265,6 +274,7 @@ void HammeringAlignProbe::teardown(mc_control::fsm::Controller & ctl_)
   ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
   ctl.logger().removeLogEntry("bspline_approach_waypoint");
 
+  ctl.reset_outer_loop_offset(false);
   bspline_.reset();
   sampled_trajectory_.clear();
 

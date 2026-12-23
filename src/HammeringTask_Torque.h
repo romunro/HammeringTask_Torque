@@ -315,9 +315,20 @@ public:
   void update_lh_compensated_wrench();
   void tare_lh_force_sensor();
 
-  // Pure open-loop B-spline setpoint x_nom(t) and QP control target
+  // Pure open-loop B-spline setpoint x_nom(t) and QP control target x_nom(t) + outer_offset_
   Eigen::Vector3d nominal_bspline_pos_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d control_target_pos_ = Eigen::Vector3d::Zero();
+
+  // Option C: Low-bandwidth, slew-rate-limited outer-loop reference offset (QP stays open-loop)
+  bool outer_offset_active_ = false;
+  Eigen::Vector3d outer_offset_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d outer_offset_integral_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d outer_offset_e_filt_ = Eigen::Vector3d::Zero();
+
+  static Eigen::Vector3d clamp_offset_xyz(const Eigen::Vector3d & v, double max_xy, double max_z);
+  void reset_outer_loop_offset(bool active);
+  void freeze_outer_loop_offset();
+  const Eigen::Vector3d & update_outer_loop_offset(const Eigen::Vector3d & x_nom, double dt);
 
   // Shared helpers for HammeringSwing & HammeringAlignProbe
   Eigen::Matrix3d compute_swing_strike_orientation(const Eigen::Vector3d & n_world, Eigen::Vector3d & y_out_world) const;
