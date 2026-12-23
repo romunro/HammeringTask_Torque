@@ -80,6 +80,12 @@ public:
   void stop();
 
   /**
+   * @brief Non-blocking RT hint to exclude the RT CPU and its HyperThreading (SMT) siblings.
+   * Safe to call from the RT loop on tick 0 (when the worker was spawned before hrpEC pinned CPU affinity).
+   */
+  void excludeRtCpu(int rt_cpu);
+
+  /**
    * @brief Non-blocking RT submission of current robot state & impact target.
    * Uses try_to_lock so the RT thread never waits on the worker.
    */
@@ -227,4 +233,5 @@ private:
   std::condition_variable cv_;
   std::thread worker_thread_;
   std::atomic<bool> worker_running_{false};
+  std::atomic<int> rt_cpu_to_exclude_{-1};
 };

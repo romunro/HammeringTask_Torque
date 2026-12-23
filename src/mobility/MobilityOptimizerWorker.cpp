@@ -28,6 +28,107 @@ bool isTorsoJoint(const std::string & jn)
   return jn == "WP" || jn == "WY";
 }
 
+#ifdef __linux__
+void demoteAndExcludeRtCpu(int explicit_rt_cpu)
+{
+  sched_param sch{};
+  sch.sched_priority = 0;
+  ::pthread_setschedparam(::pthread_self(), SCHED_OTHER, &sch);
+
+  const long ncpus = ::sysconf(_SC_NPROCESSORS_ONLN);
+  if(ncpus <= 1)
+  {
+    return;
+  }
+
+  cpu_set_t excluded_set;
+  CPU_ZERO(&excluded_set);
+  long rt_cpu = explicit_rt_cpu;
+  std::string siblings_str;
+
+  if(rt_cpu < 0)
+  {
+    cpu_set_t current_set;
+    CPU_ZERO(&current_set);
+    if(::pthread_getaffinity_np(::pthread_self(), sizeof(cpu_set_t), &current_set) == 0 &&
+       CPU_COUNT(&current_set) == 1)
+    {
+      for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
+      {
+        if(CPU_ISSET(cpu, &current_set))
+        {
+          rt_cpu = cpu;
+          break;
+        }
+      }
+    }
+  }
+
+  if(rt_cpu >= 0 && rt_cpu < CPU_SETSIZE)
+  {
+    CPU_SET(rt_cpu, &excluded_set);
+    std::ifstream sib_file("/sys/devices/system/cpu/cpu" + std::to_string(rt_cpu) +
+                           "/topology/thread_siblings_list");
+    if(std::getline(sib_file, siblings_str))
+    {
+      std::stringstream ss(siblings_str);
+      std::string token;
+      while(std::getline(ss, token, ','))
+      {
+        auto dash = token.find('-');
+        try
+        {
+          if(dash != std::string::npos)
+          {
+            long a = std::stol(token.substr(0, dash));
+            long b = std::stol(token.substr(dash + 1));
+            for(long c = a; c <= b && c < CPU_SETSIZE; ++c)
+            {
+              if(c >= 0) CPU_SET(c, &excluded_set);
+            }
+          }
+          else if(!token.empty())
+          {
+            long c = std::stol(token);
+            if(c >= 0 && c < CPU_SETSIZE) CPU_SET(c, &excluded_set);
+          }
+        }
+        catch(...)
+        {
+        }
+      }
+    }
+  }
+
+  cpu_set_t new_set;
+  CPU_ZERO(&new_set);
+  for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
+  {
+    if(CPU_ISSET(cpu, &excluded_set)) continue;
+    CPU_SET(cpu, &new_set);
+  }
+  if(CPU_COUNT(&new_set) == 0 && rt_cpu >= 0)
+  {
+    for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
+    {
+      if(cpu != rt_cpu) CPU_SET(cpu, &new_set);
+    }
+  }
+  if(CPU_COUNT(&new_set) > 0)
+  {
+    ::pthread_setaffinity_np(::pthread_self(), sizeof(cpu_set_t), &new_set);
+    if(rt_cpu >= 0)
+    {
+      mc_rtc::log::info(
+          "[MobilityOptimizerWorker] Worker demoted to SCHED_OTHER (excluded RT CPU {} + SMT siblings [{}], "
+          "allowed {} of {} CPUs).",
+          rt_cpu, siblings_str.empty() ? std::to_string(rt_cpu) : siblings_str,
+          CPU_COUNT(&new_set), ncpus);
+    }
+  }
+}
+#endif
+
 } // namespace
 
 MobilityOptimizerWorker::MobilityOptimizerWorker(const mc_rbdyn::Robot & robot,
@@ -738,118 +839,42 @@ MobilityWorkerOutput MobilityOptimizerWorker::solveImpactPoseSync(const std::vec
   return out;
 }
 
+void MobilityOptimizerWorker::excludeRtCpu(int rt_cpu)
+{
+  if(rt_cpu >= 0)
+  {
+    rt_cpu_to_exclude_.store(rt_cpu, std::memory_order_release);
+    cv_.notify_one();
+  }
+}
+
 void MobilityOptimizerWorker::workerLoop()
 {
 #ifdef __linux__
-  // Mirror mc_rtc PeakTorqueConstraint worker thread hygiene:
   // Demote to SCHED_OTHER and exclude BOTH the RT CPU and its HyperThreading (SMT) siblings.
-  {
-    sched_param sch{};
-    sch.sched_priority = 0;
-    ::pthread_setschedparam(::pthread_self(), SCHED_OTHER, &sch);
-
-    cpu_set_t current_set;
-    CPU_ZERO(&current_set);
-    if(::pthread_getaffinity_np(::pthread_self(), sizeof(cpu_set_t), &current_set) == 0)
-    {
-      const long ncpus = ::sysconf(_SC_NPROCESSORS_ONLN);
-      if(ncpus > 1)
-      {
-        const int current_count = CPU_COUNT(&current_set);
-        cpu_set_t excluded_set;
-        CPU_ZERO(&excluded_set);
-        long rt_cpu = -1;
-        std::string siblings_str;
-
-        if(current_count == 1)
-        {
-          for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
-          {
-            if(CPU_ISSET(cpu, &current_set))
-            {
-              rt_cpu = cpu;
-              CPU_SET(cpu, &excluded_set);
-              break;
-            }
-          }
-          if(rt_cpu >= 0)
-          {
-            std::ifstream sib_file("/sys/devices/system/cpu/cpu" + std::to_string(rt_cpu) +
-                                   "/topology/thread_siblings_list");
-            if(std::getline(sib_file, siblings_str))
-            {
-              std::stringstream ss(siblings_str);
-              std::string token;
-              while(std::getline(ss, token, ','))
-              {
-                auto dash = token.find('-');
-                try
-                {
-                  if(dash != std::string::npos)
-                  {
-                    long a = std::stol(token.substr(0, dash));
-                    long b = std::stol(token.substr(dash + 1));
-                    for(long c = a; c <= b && c < CPU_SETSIZE; ++c)
-                    {
-                      if(c >= 0) CPU_SET(c, &excluded_set);
-                    }
-                  }
-                  else if(!token.empty())
-                  {
-                    long c = std::stol(token);
-                    if(c >= 0 && c < CPU_SETSIZE) CPU_SET(c, &excluded_set);
-                  }
-                }
-                catch(...)
-                {
-                }
-              }
-            }
-          }
-        }
-
-        cpu_set_t new_set;
-        CPU_ZERO(&new_set);
-        for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
-        {
-          if(CPU_ISSET(cpu, &excluded_set)) continue;
-          CPU_SET(cpu, &new_set);
-        }
-        if(CPU_COUNT(&new_set) == 0 && rt_cpu >= 0)
-        {
-          for(long cpu = 0; cpu < ncpus && cpu < CPU_SETSIZE; ++cpu)
-          {
-            if(cpu != rt_cpu) CPU_SET(cpu, &new_set);
-          }
-        }
-        if(CPU_COUNT(&new_set) > 0)
-        {
-          ::pthread_setaffinity_np(::pthread_self(), sizeof(cpu_set_t), &new_set);
-          if(rt_cpu >= 0)
-          {
-            mc_rtc::log::info(
-                "[MobilityOptimizerWorker] Worker demoted to SCHED_OTHER (excluded RT CPU {} + SMT siblings [{}], "
-                "allowed {} of {} CPUs).",
-                rt_cpu, siblings_str.empty() ? std::to_string(rt_cpu) : siblings_str,
-                CPU_COUNT(&new_set), ncpus);
-          }
-        }
-      }
-    }
-  }
+  demoteAndExcludeRtCpu(rt_cpu_to_exclude_.exchange(-1, std::memory_order_acq_rel));
 #endif
 
   uint64_t seq = 0;
 
   while(worker_running_.load(std::memory_order_acquire))
   {
+#ifdef __linux__
+    const int req_rt_cpu = rt_cpu_to_exclude_.exchange(-1, std::memory_order_acq_rel);
+    if(req_rt_cpu >= 0)
+    {
+      demoteAndExcludeRtCpu(req_rt_cpu);
+    }
+#endif
     WorkerInput in;
     {
       std::unique_lock<std::mutex> lock(input_mutex_);
       cv_.wait(lock, [this]() {
-        return !worker_running_.load(std::memory_order_acquire) || has_new_input_;
+        return !worker_running_.load(std::memory_order_acquire) || has_new_input_ ||
+               rt_cpu_to_exclude_.load(std::memory_order_acquire) >= 0;
       });
       if(!worker_running_.load(std::memory_order_acquire)) break;
+      if(!has_new_input_) continue;
       in = std::move(input_snapshot_);
       has_new_input_ = false;
     }

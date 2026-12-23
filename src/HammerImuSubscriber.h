@@ -59,6 +59,9 @@ public:
   /** @brief Stop the background spinner and release ROS2 resources. */
   void stop();
 
+  /** @brief Non-blocking RT hint to exclude the RT CPU and its HyperThreading (SMT) siblings. */
+  void excludeRtCpu(int rt_cpu);
+
   /** @brief Whether the ROS2 subscription is active. */
   bool is_active() const { return active_.load(std::memory_order_acquire); }
 
@@ -76,6 +79,7 @@ private:
   std::string topic_;
   std::atomic<bool> active_{false};
   std::atomic<bool> stop_requested_{false};
+  std::atomic<int> rt_cpu_to_exclude_{-1};
 
   mutable std::mutex sample_mtx_;
   HammerImuSample latest_sample_;

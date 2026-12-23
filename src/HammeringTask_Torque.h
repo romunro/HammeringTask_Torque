@@ -249,9 +249,10 @@ public:
   bool debug_show_mobility_ellipsoid_ = false;
   bool pre_swing_posture_align_enabled_ = false;
 
-  // RT wall-clock LoopDt telemetry [ms]
+  // RT wall-clock LoopDt telemetry [ms] & detected RT CPU core (for worker SMT exclusion)
   double loop_dt_ms_ = 0.0;
   double loop_dt_max_ms_ = 0.0;
+  int rt_cpu_ = -1;
 
   // Robot sensors & doubles
   std::shared_ptr<mc_rbdyn::Robots> comparisonRobots_;

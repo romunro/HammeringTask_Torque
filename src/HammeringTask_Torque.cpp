@@ -9,6 +9,9 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 namespace
 {
@@ -234,6 +237,21 @@ bool HammeringTask_Torque::run()
       if(last_ms > max_ms) max_ms = last_ms;
     }
   } loop_timer_guard{loop_t0, loop_dt_ms_, loop_dt_max_ms_};
+
+#ifdef __linux__
+  // Capture the real-time CPU core on the first run() tick (hrpEC pins the RT thread
+  // after controller construction) and exclude it + its HyperThreading siblings on workers.
+  if(rt_cpu_ < 0)
+  {
+    const int cpu = ::sched_getcpu();
+    if(cpu >= 0)
+    {
+      rt_cpu_ = cpu;
+      if(mobility_worker_) mobility_worker_->excludeRtCpu(rt_cpu_);
+      if(hammer_imu_sub_) hammer_imu_sub_->excludeRtCpu(rt_cpu_);
+    }
+  }
+#endif
 
   // Only true in simulation (MuJoCo provides live FloatingBase ground truth; real hardware is 0)
   const bool has_live_ground_truth =
