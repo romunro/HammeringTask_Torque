@@ -932,8 +932,6 @@ void HammeringTask_Torque::update_ee_jog_interpolation(double dt)
 
 void HammeringTask_Torque::update_ee_jog_joystick(double dt)
 {
-  if(!in_initial_state_) return;
-
   if(!joystick_stick_func_)
   {
     if(!datastore().has("Joystick::connected") || !datastore().has("Joystick::Stick")
@@ -967,6 +965,18 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
     joystick_dpad_down_prev_ = false;
     return;
   }
+
+  // B button (Circle on DualShock, press edge): stop hammering immediately in any state (including mid-swing/retract).
+  if(joystick_button_event_func_(joystickButtonInputs::B) && joystick_button_func_(joystickButtonInputs::B))
+  {
+    sequence_stop_requested_ = true;
+    start_hammering_requested_ = false;
+    start_align_requested_ = false;
+    mc_rtc::log::warning("[Joystick] B/Circle pressed: stop hammering requested!");
+    return;
+  }
+
+  if(!in_initial_state_) return;
 
   // D-pad Down (rising edge): set hitting target XYZ only from current real hammer pose.
   const bool dpad_down = datastore().has("Joystick::DownPad") && datastore().get<bool>("Joystick::DownPad");
