@@ -112,6 +112,7 @@ public:
   std::function<double(joystickAnalogicInputs)> joystick_trigger_func_;
   double joystick_idle_time_ = 0.0;
   bool joystick_snap_back_pending_ = false;
+  bool joystick_active_command_ = false;
   bool joystick_dpad_up_prev_ = false;
   bool joystick_dpad_down_prev_ = false;
 

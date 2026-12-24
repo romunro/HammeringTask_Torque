@@ -333,7 +333,7 @@ states:
     base: HammeringAlignMeasure
   Hammer::Retract:
     base: HammeringRetract
-    post_impact_get_away_distance: [0.0, 0.0, 0.20]
+    post_impact_get_away_distance: [0.0, 0.0, 0.08]
     transform_task_stiffness: 40.0
     transform_task_damping: 0.0
     initial_damping: 45.0

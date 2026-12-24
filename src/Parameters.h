@@ -202,7 +202,7 @@ struct FrictionParams
 
 struct RetractParams
 {
-  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.20};
+  Eigen::Vector3d retract_offset = {0.0, 0.0, 0.08};
   double transform_task_stiffness = 40.0;
   double transform_task_damping = 0.0; // 0 -> auto 2*sqrt(k)
   double initial_damping = 45.0;       // Fallback pure viscous brake when v+ refVel is disabled

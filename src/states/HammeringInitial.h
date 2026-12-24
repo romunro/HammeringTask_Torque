@@ -31,7 +31,10 @@ private:
   // Pre-swing composite mobility alignment mode (holds current Hammer_head pos + face normal while optimizing nullspace)
   void attach_pre_swing_align_tasks(mc_control::fsm::Controller & ctl);
   void detach_pre_swing_align_tasks(mc_control::fsm::Controller & ctl);
+  void apply_align_posture_gains(mc_control::fsm::Controller & ctl);
+  void apply_ee_jog_posture_gains(mc_control::fsm::Controller & ctl);
   bool pre_swing_align_active_ = false;
+  bool ee_align_mode_active_ = false;
   std::shared_ptr<mc_tasks::TransformTask> align_pos_task_;
   std::shared_ptr<mc_tasks::VectorOrientationTask> align_primary_ori_task_;
 };

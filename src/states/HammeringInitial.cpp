@@ -135,21 +135,80 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
     disable_pre_swing_align(ctl_);
   }
 
-  // If pre-swing posture alignment is active, never fight ee_jog_task_:
-  // detach align hold tasks while EE jog is active, and re-attach cleanly at the current pose when off.
+  // Pre-swing posture alignment:
+  // - When EE tracking is OFF: hold current pose with align_pos_task_ + align_primary_ori_task_ (free twist) and align.
+  // - When EE tracking is ON and controller is IDLE (!joystick_active_command_): keep ee_jog_task_ holding XYZ only,
+  //   hold face normal with align_primary_ori_task_ (free twist), and apply mobility alignment seamlessly.
+  // - When EE tracking is ON and controller IS commanding (joystick_active_command_): yield alignment and give full 6-DOF to EE jog.
   if(pre_swing_align_active_)
   {
     return_ramp_active_ = false;
-    if(ctl.ee_jog_enabled_)
-    {
-      detach_pre_swing_align_tasks(ctl_);
-    }
-    else if(!align_pos_task_)
-    {
-      attach_pre_swing_align_tasks(ctl_);
-    }
     const double align_gain = (ctl.params_.mobility.step_gain > 1e-9) ? ctl.params_.mobility.step_gain : 0.25;
-    ctl.apply_mobility_posture_step(dt, align_gain);
+
+    if(ctl.ee_jog_enabled_ && ctl.ee_jog_task_)
+    {
+      if(ctl.joystick_active_command_)
+      {
+        if(ee_align_mode_active_ || align_pos_task_ || align_primary_ori_task_)
+        {
+          detach_pre_swing_align_tasks(ctl_);
+          Eigen::Vector6d ee_dimW;
+          ee_dimW << 0.3, 0.3, 0.3, 1.0, 1.0, 1.0;
+          ctl.ee_jog_task_->dimWeight(ee_dimW);
+          apply_ee_jog_posture_gains(ctl_);
+          ee_align_mode_active_ = false;
+        }
+      }
+      else
+      {
+        if(!ee_align_mode_active_)
+        {
+          // Remove redundant align_pos_task_ (ee_jog_task_ already holds XYZ) and free ee_jog orientation
+          if(align_pos_task_)
+          {
+            ctl.solver().removeTask(align_pos_task_);
+            align_pos_task_.reset();
+          }
+          Eigen::Vector6d pos_only_dimW;
+          pos_only_dimW << 0.0, 0.0, 0.0, 1.0, 1.0, 1.0;
+          ctl.ee_jog_task_->dimWeight(pos_only_dimW);
+
+          if(!align_primary_ori_task_)
+          {
+            const auto & frame = ctl.robot().frame(ctl.params_.hammer_head_frame);
+            const Eigen::Vector3d cur_normal_world =
+                (frame.position().rotation().transpose() * ctl.normal_vector_to_align_in_hammerhead_frame).normalized();
+            align_primary_ori_task_ = std::make_shared<mc_tasks::VectorOrientationTask>(
+                frame, ctl.normal_vector_to_align_in_hammerhead_frame);
+            align_primary_ori_task_->name("HammerInitialAlignPrimaryOri");
+            align_primary_ori_task_->targetVector(cur_normal_world);
+            align_primary_ori_task_->weight(400.0);
+            align_primary_ori_task_->stiffness(80.0);
+            align_primary_ori_task_->damping(2.0 * std::sqrt(80.0));
+            ctl.solver().addTask(align_primary_ori_task_);
+          }
+          apply_align_posture_gains(ctl_);
+          ee_align_mode_active_ = true;
+        }
+
+        // Sync ee_jog_task_ orientation with the aligning twist so touching the joystick later has zero snap
+        const Eigen::Matrix3d cur_rot = ctl.robot().frame(ctl.params_.hammer_head_frame).position().rotation();
+        ctl.ee_jog_target_pose_.rotation() = cur_rot;
+        ctl.ee_jog_active_pose_.rotation() = cur_rot;
+        ctl.apply_mobility_posture_step(dt, align_gain);
+      }
+    }
+    else
+    {
+      if(ee_align_mode_active_ || !align_pos_task_)
+      {
+        ee_align_mode_active_ = false;
+        detach_pre_swing_align_tasks(ctl_);
+        attach_pre_swing_align_tasks(ctl_);
+        apply_align_posture_gains(ctl_);
+      }
+      ctl.apply_mobility_posture_step(dt, align_gain);
+    }
   }
   // If EE Tracker is enabled or holding a jogged pose, do not override posture target
   else if(ctl.ee_jog_enabled_)
@@ -270,44 +329,80 @@ void HammeringInitial::detach_pre_swing_align_tasks(mc_control::fsm::Controller 
   }
 }
 
+void HammeringInitial::apply_align_posture_gains(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  auto posture = ctl.getPostureTask(ctl.robot().name());
+  if(!posture) return;
+  posture->posture(ctl.robot().mbc().q);
+  Eigen::VectorXd dimW = posture->dimWeight();
+  dimW.setOnes();
+  const auto & robot = ctl.robot();
+  const auto dofOffset = robot.mb().joint(0).dof();
+  const double w = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
+  std::vector<tasks::qp::JointGains> jgs;
+  for(const auto & jname : ctl.mobility_active_joints())
+  {
+    if(robot.hasJoint(jname))
+    {
+      const int jIdx = static_cast<int>(robot.jointIndexByName(jname));
+      const auto & joint = robot.mb().joint(jIdx);
+      if(joint.dof() != 6)
+      {
+        const int dofIdx = robot.mb().jointPosInDof(jIdx) - dofOffset;
+        dimW.segment(dofIdx, joint.dof()).setConstant(w);
+      }
+      jgs.emplace_back(jname, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping);
+    }
+  }
+  posture->dimWeight(dimW);
+  posture->jointGains(ctl.solver(), jgs);
+}
+
+void HammeringInitial::apply_ee_jog_posture_gains(mc_control::fsm::Controller & ctl_)
+{
+  auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
+  auto posture = ctl.getPostureTask(ctl.robot().name());
+  if(!posture) return;
+  posture->posture(ctl.robot().mbc().q);
+  Eigen::VectorXd dimW = posture->dimWeight();
+  dimW.setOnes();
+  const auto & robot = ctl.robot();
+  const auto dofOffset = robot.mb().joint(0).dof();
+  std::vector<tasks::qp::JointGains> jgs;
+  for(const auto & jname : ctl.left_arm_joints_)
+  {
+    if(robot.hasJoint(jname))
+    {
+      const int jIdx = static_cast<int>(robot.jointIndexByName(jname));
+      const auto & joint = robot.mb().joint(jIdx);
+      if(joint.dof() > 0 && joint.dof() != 6)
+      {
+        const int dofIdx = robot.mb().jointPosInDof(jIdx) - dofOffset;
+        if(dofIdx >= 0 && dofIdx + joint.dof() <= dimW.size())
+        {
+          dimW.segment(dofIdx, joint.dof()).setConstant(0.05);
+        }
+      }
+      jgs.emplace_back(jname, 4.0, 4.0);
+    }
+  }
+  posture->dimWeight(dimW);
+  posture->jointGains(ctl.solver(), jgs);
+}
+
 void HammeringInitial::enable_pre_swing_align(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   return_ramp_active_ = false;
   ctl.initial_return_ramp_active_ = false;
   ctl.ee_jog_hold_current_pose_ = true;
+  ee_align_mode_active_ = false;
 
   if(!ctl.ee_jog_enabled_)
   {
     attach_pre_swing_align_tasks(ctl_);
-  }
-
-  auto posture = ctl.getPostureTask(ctl.robot().name());
-  if(posture)
-  {
-    posture->posture(ctl.robot().mbc().q);
-    Eigen::VectorXd dimW = posture->dimWeight();
-    dimW.setOnes();
-    const auto & robot = ctl.robot();
-    const auto dofOffset = robot.mb().joint(0).dof();
-    const double w = std::max(1e-4, ctl.params_.posture.arm_nullspace_weight);
-    std::vector<tasks::qp::JointGains> jgs;
-    for(const auto & jname : ctl.mobility_active_joints())
-    {
-      if(robot.hasJoint(jname))
-      {
-        const int jIdx = static_cast<int>(robot.jointIndexByName(jname));
-        const auto & joint = robot.mb().joint(jIdx);
-        if(joint.dof() != 6)
-        {
-          const int dofIdx = robot.mb().jointPosInDof(jIdx) - dofOffset;
-          dimW.segment(dofIdx, joint.dof()).setConstant(w);
-        }
-        jgs.emplace_back(jname, ctl.params_.posture.arm_nullspace_stiffness, ctl.params_.posture.arm_nullspace_damping);
-      }
-    }
-    posture->dimWeight(dimW);
-    posture->jointGains(ctl.solver(), jgs);
+    apply_align_posture_gains(ctl_);
   }
 
   pre_swing_align_active_ = true;
@@ -318,23 +413,34 @@ void HammeringInitial::disable_pre_swing_align(mc_control::fsm::Controller & ctl
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
   detach_pre_swing_align_tasks(ctl_);
+  ee_align_mode_active_ = false;
 
-  auto posture = ctl.getPostureTask(ctl.robot().name());
-  if(posture)
+  if(ctl.ee_jog_enabled_ && ctl.ee_jog_task_)
   {
-    posture->posture(ctl.robot().mbc().q);
-    Eigen::VectorXd dimW = posture->dimWeight();
-    dimW.setOnes();
-    posture->dimWeight(dimW);
-    std::vector<tasks::qp::JointGains> jgs;
-    for(const auto & jname : ctl.mobility_active_joints())
+    Eigen::Vector6d ee_dimW;
+    ee_dimW << 0.3, 0.3, 0.3, 1.0, 1.0, 1.0;
+    ctl.ee_jog_task_->dimWeight(ee_dimW);
+    apply_ee_jog_posture_gains(ctl_);
+  }
+  else
+  {
+    auto posture = ctl.getPostureTask(ctl.robot().name());
+    if(posture)
     {
-      if(ctl.robot().hasJoint(jname))
+      posture->posture(ctl.robot().mbc().q);
+      Eigen::VectorXd dimW = posture->dimWeight();
+      dimW.setOnes();
+      posture->dimWeight(dimW);
+      std::vector<tasks::qp::JointGains> jgs;
+      for(const auto & jname : ctl.mobility_active_joints())
       {
-        jgs.emplace_back(jname, ctl.params_.posture.base_stiffness, ctl.params_.posture.base_damping);
+        if(ctl.robot().hasJoint(jname))
+        {
+          jgs.emplace_back(jname, ctl.params_.posture.base_stiffness, ctl.params_.posture.base_damping);
+        }
       }
+      posture->jointGains(ctl.solver(), jgs);
     }
-    posture->jointGains(ctl.solver(), jgs);
   }
 
   pre_swing_align_active_ = false;

@@ -838,6 +838,7 @@ void HammeringTask_Torque::enable_ee_jog(bool enable)
     return_to_initial_requested_ = false;
     joystick_idle_time_ = 0.0;
     joystick_snap_back_pending_ = false;
+    joystick_active_command_ = false;
     mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Tracker ENABLED at pos=[{:.4f}, {:.4f}, {:.4f}]",
                       ee_jog_target_pose_.translation().x(),
                       ee_jog_target_pose_.translation().y(),
@@ -864,6 +865,7 @@ void HammeringTask_Torque::enable_ee_jog(bool enable)
     ee_jog_enabled_ = false;
     joystick_idle_time_ = 0.0;
     joystick_snap_back_pending_ = false;
+    joystick_active_command_ = false;
     mc_rtc::log::info("[HammeringTask_Torque] 6-DOF End-Effector Tracker DISABLED. Holding current pose smoothly.");
   }
 }
@@ -1017,7 +1019,11 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
     return;
   }
 
-  if(!ee_jog_enabled_ || !ee_jog_task_) return;
+  if(!ee_jog_enabled_ || !ee_jog_task_)
+  {
+    joystick_active_command_ = false;
+    return;
+  }
 
   // Y button (press edge): align target orientation with hammer normal.
   if(joystick_button_event_func_(joystickButtonInputs::Y) && joystick_button_func_(joystickButtonInputs::Y))
@@ -1028,6 +1034,7 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
     ee_jog_task_->refVelB(sva::MotionVecd::Zero());
     joystick_idle_time_ = 0.0;
     joystick_snap_back_pending_ = false;
+    joystick_active_command_ = true;
     mc_rtc::log::info("[Joystick] Y: EE target orientation aligned with hammer normal.");
     return;
   }
@@ -1059,6 +1066,7 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
   {
     joystick_idle_time_ = 0.0;
     joystick_snap_back_pending_ = true;
+    joystick_active_command_ = true;
     ee_jog_target_pose_.translation() += Eigen::Vector3d(sx, sy, rz) * (ee_jog_max_linear_vel_ * dt);
     ee_jog_target_pose_.translation() =
         ee_jog_target_pose_.translation().cwiseMax(ee_jog_min_bounds_).cwiseMin(ee_jog_max_bounds_);
@@ -1071,6 +1079,7 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
   }
   else if(joystick_snap_back_pending_)
   {
+    joystick_active_command_ = true;
     joystick_idle_time_ += dt;
     if(joystick_idle_time_ >= kSnapBackDelay)
     {
@@ -1080,7 +1089,16 @@ void HammeringTask_Torque::update_ee_jog_joystick(double dt)
       ee_jog_task_->refVelB(sva::MotionVecd::Zero());
       joystick_idle_time_ = 0.0;
       joystick_snap_back_pending_ = false;
+      joystick_active_command_ = false;
     }
+  }
+  else
+  {
+    // Also yield alignment while a GUI / Move-to-Retract target is still interpolating
+    const double pos_diff = (ee_jog_target_pose_.translation() - ee_jog_active_pose_.translation()).norm();
+    const Eigen::Matrix3d R_diff = ee_jog_target_pose_.rotation() * ee_jog_active_pose_.rotation().transpose();
+    const double ang_diff = std::acos(std::clamp(0.5 * (R_diff.trace() - 1.0), -1.0, 1.0));
+    joystick_active_command_ = (pos_diff > 1e-3 || ang_diff > 5e-3);
   }
 }
 
