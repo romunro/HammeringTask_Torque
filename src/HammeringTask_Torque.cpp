@@ -711,11 +711,8 @@ void HammeringTask_Torque::reset(const mc_control::ControllerResetData & reset_d
   }
   if(peakTorqueConstraint)
   {
-    if(peak_torque_cbf_active)
-    {
-      solver().removeConstraintSet(*peakTorqueConstraint);
-    }
-    peakTorqueConstraint.reset();
+    // Keep resident PeakTorqueConstraint in TVM solver across reset (just disable worker & bound)
+    peakTorqueConstraint->setEnabled(false);
   }
   peak_torque_cbf_active = false;
 
