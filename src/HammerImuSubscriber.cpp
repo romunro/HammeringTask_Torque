@@ -250,14 +250,13 @@ void HammerImuSubscriber::spin_loop()
 #  endif
     try
     {
-      executor_->spin_some(std::chrono::milliseconds(5));
+      executor_->spin_once(std::chrono::milliseconds(100));
     }
     catch(const std::exception & e)
     {
       mc_rtc::log::warning("[HammerImuSubscriber] Executor error: {}", e.what());
       break;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   active_.store(false, std::memory_order_release);
 #endif
