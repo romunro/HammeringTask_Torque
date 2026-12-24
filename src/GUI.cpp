@@ -10,25 +10,67 @@
 #include <mc_rtc/gui/Transform.h>
 #include <mc_rtc/gui/Arrow.h>
 #include <mc_rtc/gui/Ellipsoid.h>
-#include <mc_rtc/gui/plot.h>
+#include <mc_rtc/gui/Trajectory.h>
 #include <mc_rbdyn/rpy_utils.h>
 #include <algorithm>
 #include <cmath>
 
 void HammeringTask_Torque::addToGUI()
 {
-  this->gui()->addElement({}, mc_rtc::gui::Button("Stop & Return to Initial", [this]() {
-    sequence_stop_requested_ = true;
-    return_to_initial_requested_ = true;
-    alignment_active_ = false;
-    alignment_auto_strike_ = false;
-    if(ee_jog_enabled_)
-    {
-      enable_ee_jog(false);
-    }
-    ee_jog_hold_current_pose_ = false;
-    mc_rtc::log::warning("[GUI] Stop & Return to Initial triggered!");
-  }));
+  // Permanently registered root action buttons (never added/removed on RT FSM transitions)
+  this->gui()->addElement({},
+    mc_rtc::gui::Button("Start hammering", [this]() {
+      if(!in_initial_state_)
+      {
+        mc_rtc::log::warning("[GUI] Start hammering ignored: controller is not in HammeringInitial.");
+        return;
+      }
+      start_hammering_requested_ = true;
+    }),
+    mc_rtc::gui::Button(params_.stop_hammering_button_name, [this]() {
+      sequence_stop_requested_ = true;
+      mc_rtc::log::info("[GUI] Stop hammering clicked.");
+    }),
+    mc_rtc::gui::Button("Stop & Return to Initial", [this]() {
+      sequence_stop_requested_ = true;
+      return_to_initial_requested_ = true;
+      alignment_active_ = false;
+      alignment_auto_strike_ = false;
+      if(ee_jog_enabled_)
+      {
+        enable_ee_jog(false);
+      }
+      ee_jog_hold_current_pose_ = false;
+      mc_rtc::log::warning("[GUI] Stop & Return to Initial triggered!");
+    })
+  );
+
+  if(params_.alignment.enable)
+  {
+    this->gui()->addElement({},
+      mc_rtc::gui::Button("Start Auto-Align", [this]() {
+        if(!in_initial_state_)
+        {
+          mc_rtc::log::warning("[GUI] Start Auto-Align ignored: controller is not in HammeringInitial.");
+          return;
+        }
+        alignment_active_ = true;
+        alignment_auto_strike_ = false;
+        start_align_requested_ = true;
+      }),
+      mc_rtc::gui::Button("Start Auto-Align + Strike", [this]() {
+        if(!in_initial_state_)
+        {
+          mc_rtc::log::warning("[GUI] Start Auto-Align + Strike ignored: controller is not in HammeringInitial.");
+          return;
+        }
+        alignment_active_ = true;
+        alignment_auto_strike_ = true;
+        number_of_hits = 0;
+        start_align_requested_ = true;
+      })
+    );
+  }
 
   this->gui()->addElement({"Hammering task"},
     mc_rtc::gui::Button("Export Impact Data (Task 1)", [this]() {
@@ -36,8 +78,11 @@ void HammeringTask_Torque::addToGUI()
     })
   );
 
-  // 0. Debug visualizations
+  // 0. Debug visualizations (permanently registered to avoid GUI schema rebuilds on swing start)
   this->gui()->addElement({"Hammering task", "Debug"},
+    mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
+      [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_bspline_trajectory_; }
+    ),
     mc_rtc::gui::Transform("Hammer_head Frame (Control)",
       [this]() { return this->robot().frame(params_.hammer_head_frame).position(); }
     ),
@@ -582,41 +627,6 @@ void HammeringTask_Torque::addToGUI()
       [this](double v) { params_.safety.max_arm_tracking_error = std::max(0.02, v); })
   );
 
-  using Color = mc_rtc::gui::Color;
-  using Style = mc_rtc::gui::plot::Style;
-
-  auto get_plot_upper = [this](int dof) -> double {
-    if(selected_plot_mode_ == "Derivative of Impulsive Torque")
-    {
-      return (tau_imp_derivate_high_limit.size() > dof) ? tau_imp_derivate_high_limit(dof) : 0.0;
-    }
-    if(impulseConstraint && impulseConstraint->TorqueHigherLimit().size() > dof)
-    {
-      return impulseConstraint->TorqueHigherLimit()(dof);
-    }
-    return robot().tvmRobot().limits().tu(dof) * params_.impulse.limit_multiplier;
-  };
-
-  auto get_plot_lower = [this](int dof) -> double {
-    if(selected_plot_mode_ == "Derivative of Impulsive Torque")
-    {
-      return (tau_imp_derivate_low_limit.size() > dof) ? tau_imp_derivate_low_limit(dof) : 0.0;
-    }
-    if(impulseConstraint && impulseConstraint->TorqueLowerLimit().size() > dof)
-    {
-      return impulseConstraint->TorqueLowerLimit()(dof);
-    }
-    return robot().tvmRobot().limits().tl(dof) * params_.impulse.limit_multiplier;
-  };
-
-  auto get_plot_out = [this](int dof) -> double {
-    if(selected_plot_mode_ == "Derivative of Impulsive Torque")
-    {
-      return (tau_imp_derivate.size() > dof) ? tau_imp_derivate(dof) : 0.0;
-    }
-    return (tau_imp_act.size() > dof) ? tau_imp_act(dof) : 0.0;
-  };
-
   this->gui()->addElement({"Hammering task", "Friction Compensation"},
     mc_rtc::gui::Checkbox("Enable Friction Compensation (Torque mode only)",
       [this]() { return enable_friction_compensation_; },
@@ -908,32 +918,7 @@ void HammeringTask_Torque::addToGUI()
       mc_rtc::log::info("[GUI] Alignment estimator state reset.");
     })
   );
-
-  this->gui()->addElement({"Plots"},
-    mc_rtc::gui::ComboInput("Joint Selection",
-      mass_maximization_active_joints,
-      [this]() { return selected_plot_joint_; },
-      [this](const std::string & j) { selected_plot_joint_ = j; }),
-    mc_rtc::gui::ComboInput("Plot Mode",
-      plot_modes_,
-      [this]() { return selected_plot_mode_; },
-      [this](const std::string & m) { selected_plot_mode_ = m; })
-  );
-
-  this->gui()->addPlot("Impulsive Torque Monitor",
-    mc_rtc::gui::plot::X("t [s]", [this]() { return total_time_elapsed; }),
-    mc_rtc::gui::plot::AxisConfiguration{"Torque [N.m] / Deriv [N.m/s]"},
-    mc_rtc::gui::plot::Y("Upper Limit", [this, get_plot_upper]() { return get_plot_upper(this->get_dof(selected_plot_joint_)); }, Color::Red, Style::Dotted),
-    mc_rtc::gui::plot::Y("Predicted Impulsive Torque", [this, get_plot_out]() { return get_plot_out(this->get_dof(selected_plot_joint_)); }, Color::Blue, Style::Solid),
-    mc_rtc::gui::plot::Y("Lower Limit", [this, get_plot_lower]() { return get_plot_lower(this->get_dof(selected_plot_joint_)); }, Color::Red, Style::Dotted)
-  );
-
-  this->gui()->addPlot("Effective Mass Monitor",
-    mc_rtc::gui::plot::X("t [s]", [this]() { return total_time_elapsed; }),
-    mc_rtc::gui::plot::AxisConfiguration{"Effective Mass [kg]"},
-    mc_rtc::gui::plot::Y("Effective Mass", [this]() { return effective_mass; }, Color::Blue, Style::Solid),
-    mc_rtc::gui::plot::Y("Projected Momentum", [this]() { return projected_momentum_of_hammer_tip; }, Color::Green, Style::Solid)
-  );
+  // Live GUI plotting disabled to eliminate RT GUI serialization jitter
 }
 
 void HammeringTask_Torque::set_mobility_ellipsoid_visible(bool visible)

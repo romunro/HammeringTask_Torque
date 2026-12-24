@@ -32,12 +32,6 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     ctl.enable_ee_jog(false);
   }
 
-  // Add stop button (stops both this swing and any remaining hits in the multi-hit sequence)
-  ctl.gui()->addElement({}, mc_rtc::gui::Button(ctl.params_.stop_hammering_button_name, [this, &ctl]() {
-    stop_ = true;
-    ctl.sequence_stop_requested_ = true;
-  }));
-
   // 1. BSpline curve constraints
   curve_constraints_.init_vel = ctl.params_.trajectory.init_velocity;
   curve_constraints_.end_vel = ctl.nail_rot.transpose() * ctl.params_.trajectory.final_velocity;
@@ -114,9 +108,7 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
       posWp);
   bspline_->update();
   sampled_trajectory_ = bspline_->sampleTrajectory();
-  ctl.gui()->addElement({"Hammering task", "Debug"},
-    mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
-      [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
+  ctl.sampled_bspline_trajectory_ = sampled_trajectory_;
 
   ctl.reset_outer_loop_offset(true);
   ctl.nominal_bspline_pos_ = current_pos;
@@ -212,156 +204,25 @@ void HammeringSwing::start(mc_control::fsm::Controller & ctl_)
     mc_rtc::log::info("[HammeringSwing] Secondary yaw/heading orientation constraint DISABLED (free twist for q*_impact).");
   }
 
-  // 4. Impulse / Peak torque CBF constraint instantiation
+  // 4. Impulse / Peak torque CBF constraint (resident in TVM solver; enabled on downswing)
   if(ctl.params_.peak_torque.enable)
   {
-    if(ctl.peakTorqueConstraint)
+    if(!ctl.peakTorqueConstraint)
     {
-      // Reuse existing constraint + sleeping worker thread across swings to avoid RT thread creation / join() stalls
-      ctl.peakTorqueConstraint->gamma(ctl.params_.peak_torque.gamma);
-      ctl.peakTorqueConstraint->limitMultiplier(ctl.params_.peak_torque.torque_limit_multiplier);
-      ctl.peakTorqueConstraint->impactNormal(ctl.nail_normal_vector_world_frame);
-      mc_rtc::log::info(
-          "[HammeringSwing] Reusing PeakTorqueConstraint (gamma={}, limit_mult={}).",
-          ctl.params_.peak_torque.gamma,
-          ctl.params_.peak_torque.torque_limit_multiplier);
+      ctl.init_peak_torque_constraint();
     }
-    else
-    {
-      mc_solver::PeakTorqueConfig pt_config;
-      pt_config.gamma = ctl.params_.peak_torque.gamma;
-      pt_config.limit_multiplier = ctl.params_.peak_torque.torque_limit_multiplier;
-      pt_config.worker_rate_hz = ctl.params_.peak_torque.update_frequency;
-      pt_config.c_res = ctl.params_.impulse.c_res;
-      pt_config.delta_t = ctl.params_.impulse.delta_t;
-
-      // Fallback drive-train elastoplastic friction parameters
-      pt_config.K = ctl.params_.peak_torque.K;
-      pt_config.B = ctl.params_.peak_torque.B;
-      pt_config.F_S = ctl.params_.peak_torque.F_S;
-      pt_config.F_C = ctl.params_.peak_torque.F_C;
-      pt_config.v_S = ctl.params_.peak_torque.v_S;
-      pt_config.D = ctl.params_.peak_torque.D;
-
-      // Per-joint HRP-5P elastoplastic friction parameters
-      for(const auto & [jname, jf] : ctl.params_.peak_torque.joint_friction)
-      {
-        mc_solver::JointFrictionConfig jfc;
-        jfc.K = jf.K;
-        jfc.B = jf.B;
-        jfc.F_S = jf.F_S;
-        jfc.F_C = jf.F_C;
-        jfc.v_S = jf.v_S;
-        jfc.D = jf.D;
-        pt_config.joint_friction[jname] = jfc;
-      }
-
-      // Harvest reflected rotor inertias J_m = Ir * kr^2 and verify 100% per-joint friction coverage
-      const auto & mb = ctl.robot().mb();
-      int startParam = ctl.robot().tvmRobot().qFloatingBase() ? ctl.robot().tvmRobot().qFloatingBase()->space().tSize() : 0;
-      int actDofs = mb.nrDof() - startParam;
-      pt_config.rotor_inertias = Eigen::VectorXd::Constant(actDofs, 0.05);
-
-      int matched_friction_joints = 0;
-      int total_actuated_joints = 0;
-      std::vector<std::string> missing_friction_joints;
-
-      for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
-      {
-        int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
-        int actDof = dofPos - startParam;
-        const auto & j = mb.joint(static_cast<int>(jIdx));
-        if(actDof >= 0 && j.dof() > 0)
-        {
-          total_actuated_joints++;
-          if(pt_config.joint_friction.count(j.name()))
-          {
-            matched_friction_joints++;
-          }
-          else
-          {
-            missing_friction_joints.push_back(j.name());
-          }
-
-          double Ir = j.rotorInertia();
-          double kr = j.gearRatio();
-          double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
-          for(int d = 0; d < j.dof(); ++d)
-          {
-            if(actDof + d < actDofs)
-            {
-              pt_config.rotor_inertias(actDof + d) = (J_refl > 0.0) ? J_refl : 0.05;
-            }
-          }
-        }
-      }
-
-      if(missing_friction_joints.empty() && total_actuated_joints > 0)
-      {
-        auto fmt_jf = [&](const std::string & jn) -> std::string {
-          if(!pt_config.joint_friction.count(jn)) return jn + "=N/A";
-          const auto & p = pt_config.joint_friction.at(jn);
-          return fmt::format("{}(K={:.0f},F_S={:.1f},D={:.1f})", jn, p.K, p.F_S, p.D);
-        };
-        mc_rtc::log::success(
-            "[HammeringSwing] Verified HRP-5P per-joint CBF friction model: {}/{} actuated joints matched "
-            "[{}, {}, {}, {}].",
-            matched_friction_joints, total_actuated_joints,
-            fmt_jf("LSP"), fmt_jf("LEP"), fmt_jf("LWRP"), fmt_jf("LHDY"));
-      }
-      else
-      {
-        mc_rtc::log::error(
-            "[HammeringSwing] Per-joint CBF friction coverage INCOMPLETE: {}/{} joints matched ({} fell back to defaults).",
-            matched_friction_joints, total_actuated_joints, missing_friction_joints.size());
-      }
-
-      // Populate physical drivetrain impact torque limits
-      const auto & impact_limits = ctl.params_.peak_torque.impact_limits;
-      if(!impact_limits.empty())
-      {
-        pt_config.custom_torque_limits = Eigen::VectorXd::Zero(actDofs);
-        for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
-        {
-          int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
-          int actDof = dofPos - startParam;
-          const auto & j = mb.joint(static_cast<int>(jIdx));
-          if(actDof >= 0 && j.dof() > 0)
-          {
-            double limit_val = impact_limits.count(j.name()) ? impact_limits.at(j.name()) : 100.0;
-            for(int d = 0; d < j.dof(); ++d)
-            {
-              if(actDof + d < actDofs)
-              {
-                pt_config.custom_torque_limits(actDof + d) = limit_val;
-              }
-            }
-          }
-        }
-        mc_rtc::log::info(
-            "[HammeringSwing] Loaded {} impact torque limits (LHDY: {} Nm, LWRP: {} Nm, LWRR: {} Nm, LEP: {} Nm).",
-            impact_limits.size(),
-            impact_limits.count("LHDY") ? impact_limits.at("LHDY") : 0.0,
-            impact_limits.count("LWRP") ? impact_limits.at("LWRP") : 0.0,
-            impact_limits.count("LWRR") ? impact_limits.at("LWRR") : 0.0,
-            impact_limits.count("LEP") ? impact_limits.at("LEP") : 0.0);
-      }
-
-      ctl.peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(
-          ctl.robot(),
-          ctl.params_.hammer_head_frame,
-          ctl.nail_normal_vector_world_frame,
-          pt_config);
-      mc_rtc::log::info(
-          "[HammeringSwing] Analytical PeakTorqueConstraint created (gamma={}, limit_mult={}, delta_t={:.3f}s, freq={} Hz).",
-          ctl.params_.peak_torque.gamma,
-          ctl.params_.peak_torque.torque_limit_multiplier,
-          ctl.params_.impulse.delta_t,
-          ctl.params_.peak_torque.update_frequency);
-    }
+    ctl.peakTorqueConstraint->setEnabled(false);
+    ctl.peakTorqueConstraint->gamma(ctl.params_.peak_torque.gamma);
+    ctl.peakTorqueConstraint->limitMultiplier(ctl.params_.peak_torque.torque_limit_multiplier);
+    ctl.peakTorqueConstraint->impactNormal(ctl.nail_normal_vector_world_frame);
+    ctl.peak_torque_cbf_active = false;
   }
   else
   {
+    if(ctl.peakTorqueConstraint)
+    {
+      ctl.peakTorqueConstraint->setEnabled(false);
+    }
     if(ctl.params_.impulse.linear_impulsive_torque_ctr_flag)
     {
       mc_rtc::log::warning("[HammeringSwing] Linear ImpulseConstraint requires BSplineTrajectoryTask; using constant ImpulseConstraint.");
@@ -438,8 +299,8 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
       ctl.peak_torque_cbf_active = true;
       if(ctl.peakTorqueConstraint)
       {
-        ctl.solver().addConstraintSet(ctl.peakTorqueConstraint);
-        mc_rtc::log::info("[HammeringSwing] Downswing detected, added PeakTorqueConstraint to TVM solver.");
+        ctl.peakTorqueConstraint->setEnabled(true);
+        mc_rtc::log::info("[HammeringSwing] Downswing detected, enabled resident PeakTorqueConstraint worker (zero solver rebuild).");
       }
     }
     else if(!ctl.params_.peak_torque.enable && !ctl.impulsive_constraint_flag)
@@ -628,12 +489,11 @@ bool HammeringSwing::run(mc_control::fsm::Controller & ctl_)
 void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
-  ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
 
   ctl.reset_outer_loop_offset(false);
   bspline_.reset();
   sampled_trajectory_.clear();
+  ctl.sampled_bspline_trajectory_.clear();
 
   if(transform_task_)
   {
@@ -657,12 +517,8 @@ void HammeringSwing::teardown(mc_control::fsm::Controller & ctl_)
 
   if(ctl.peakTorqueConstraint)
   {
-    if(ctl.peak_torque_cbf_active)
-    {
-      ctl.solver().removeConstraintSet(*ctl.peakTorqueConstraint);
-    }
-    // Keep peakTorqueConstraint alive (worker sleeps at 0% CPU when removed from solver)
-    // to avoid blocking the RT thread with worker_thread_.join() right at impact.
+    // Disable resident PeakTorqueConstraint (worker sleeps at 0% CPU, zero TVM solver rebuild)
+    ctl.peakTorqueConstraint->setEnabled(false);
   }
   ctl.peak_torque_cbf_active = false;
 

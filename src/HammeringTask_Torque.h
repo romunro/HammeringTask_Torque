@@ -51,6 +51,7 @@ public:
 
   void load_parameters();
   void apply_parameters();
+  void init_peak_torque_constraint();
   void add_logs();
   void addToGUI();
   void export_impact_prediction_data(const std::string & custom_path = "");
@@ -93,6 +94,8 @@ public:
   bool ee_jog_hold_current_pose_ = false;
   bool return_to_initial_requested_ = false;
   bool start_hammering_requested_ = false;
+  bool start_align_requested_ = false;
+  std::vector<Eigen::Vector3d> sampled_bspline_trajectory_;
   // Critically damped: D = 2*sqrt(K) with K = 120 -> D ~= 21.91 (WS-1 tuning)
   double ee_jog_stiffness_ = 120.0;
   double ee_jog_damping_ = 21.9089; // 2 * sqrt(120.0), critical damping

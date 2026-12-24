@@ -14,6 +14,7 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
 
   ctl.in_initial_state_ = true;
   ctl.start_hammering_requested_ = false;
+  ctl.start_align_requested_ = false;
   ctl.initial_return_ramp_active_ = false;
   button_clicked_ = false;
   align_clicked_ = false;
@@ -22,41 +23,6 @@ void HammeringInitial::start(mc_control::fsm::Controller & ctl_)
   ctl.params_.impulse.activation_height = 0.0;
   total_time_elapsed_ = 0.0;
   ramp_elapsed_ = 0.0;
-
-  // Re-add start hammering button
-  ctl.gui()->addElement({}, mc_rtc::gui::Button("Start hammering", [this, &ctl]() {
-    if(ctl.ee_jog_enabled_)
-    {
-      ctl.enable_ee_jog(false);
-    }
-    ctl.number_of_hits = 0;
-    ctl.sequence_stop_requested_ = false;
-    ctl.ee_jog_hold_current_pose_ = false;
-    button_clicked_ = true;
-  }));
-
-  if(ctl.params_.alignment.enable)
-  {
-    ctl.gui()->addElement({}, mc_rtc::gui::Button("Start Auto-Align", [this, &ctl]() {
-      if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
-      ctl.alignment_active_ = true;
-      ctl.alignment_auto_strike_ = false;
-      ctl.sequence_stop_requested_ = false;
-      ctl.ee_jog_hold_current_pose_ = false;
-      ctl.reset_alignment_state();
-      align_clicked_ = true;
-    }));
-    ctl.gui()->addElement({}, mc_rtc::gui::Button("Start Auto-Align + Strike", [this, &ctl]() {
-      if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
-      ctl.alignment_active_ = true;
-      ctl.alignment_auto_strike_ = true;
-      ctl.number_of_hits = 0;
-      ctl.sequence_stop_requested_ = false;
-      ctl.ee_jog_hold_current_pose_ = false;
-      ctl.reset_alignment_state();
-      align_clicked_ = true;
-    }));
-  }
 
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
@@ -116,7 +82,7 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
 
   auto posture = ctl.getPostureTask(ctl.robot().name());
 
-  // Handle joystick / external start hammering request
+  // Handle joystick / GUI start hammering request
   if(ctl.start_hammering_requested_)
   {
     ctl.start_hammering_requested_ = false;
@@ -125,6 +91,17 @@ bool HammeringInitial::run(mc_control::fsm::Controller & ctl_)
     ctl.sequence_stop_requested_ = false;
     ctl.ee_jog_hold_current_pose_ = false;
     button_clicked_ = true;
+  }
+
+  // Handle permanent GUI auto-align request
+  if(ctl.start_align_requested_)
+  {
+    ctl.start_align_requested_ = false;
+    if(ctl.ee_jog_enabled_) ctl.enable_ee_jog(false);
+    ctl.sequence_stop_requested_ = false;
+    ctl.ee_jog_hold_current_pose_ = false;
+    ctl.reset_alignment_state();
+    align_clicked_ = true;
   }
 
   // Handle explicit user request to smoothly return to initial posture
@@ -374,9 +351,6 @@ void HammeringInitial::teardown(mc_control::fsm::Controller & ctl_)
   ctl.pre_swing_posture_align_enabled_ = false;
   ctl.in_initial_state_ = false;
   ctl.initial_return_ramp_active_ = false;
-  ctl_.gui()->removeElement({}, "Start hammering");
-  ctl_.gui()->removeElement({}, "Start Auto-Align");
-  ctl_.gui()->removeElement({}, "Start Auto-Align + Strike");
 }
 
 EXPORT_SINGLE_STATE("HammeringInitial", HammeringInitial)

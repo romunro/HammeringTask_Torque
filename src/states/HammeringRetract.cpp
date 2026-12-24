@@ -192,12 +192,6 @@ void HammeringRetract::start(mc_control::fsm::Controller & ctl_)
   ctl.retract_v_plus_vn_plus = 0.0;
   ctl.retract_v_plus_active_scale = 0.0;
 
-  // Keep Stop button available during Retract so user can abort a multi-hit sequence cleanly
-  ctl.gui()->addElement({}, mc_rtc::gui::Button(ctl.params_.stop_hammering_button_name, [&ctl]() {
-    ctl.sequence_stop_requested_ = true;
-    mc_rtc::log::info("[HammeringRetract] Stop hammering clicked; will return to idle after retract.");
-  }));
-
   // Only relax left-arm joints in global posture nullspace so legs/torso & LIPM stabilizer remain fully authoritative
   auto posture = ctl.getPostureTask(ctl.robot().name());
   if(posture)
@@ -543,7 +537,6 @@ bool HammeringRetract::run(mc_control::fsm::Controller & ctl_)
 void HammeringRetract::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
 
   if(left_arm_vel_task_)
   {

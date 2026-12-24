@@ -26,11 +26,6 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
     ctl.enable_ee_jog(false);
   }
 
-  ctl.gui()->addElement({}, mc_rtc::gui::Button(ctl.params_.stop_hammering_button_name, [this, &ctl]() {
-    stop_ = true;
-    ctl.sequence_stop_requested_ = true;
-  }));
-
   const Eigen::Vector3d probe_vel_nail(0.0, 0.0, ctl.params_.alignment.probe_final_velocity_z);
   curve_constraints_.init_vel = Eigen::Vector3d::Zero();
   curve_constraints_.end_vel = ctl.nail_rot.transpose() * probe_vel_nail;
@@ -65,9 +60,7 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
       posWp);
   bspline_->update();
   sampled_trajectory_ = bspline_->sampleTrajectory();
-  ctl.gui()->addElement({"Hammering task", "Debug"},
-    mc_rtc::gui::Trajectory("BSpline Nominal Trajectory",
-      [this]() -> const std::vector<Eigen::Vector3d> & { return sampled_trajectory_; }));
+  ctl.sampled_bspline_trajectory_ = sampled_trajectory_;
 
   ctl.reset_outer_loop_offset(true);
   ctl.nominal_bspline_pos_ = current_pos;
@@ -137,13 +130,15 @@ void HammeringAlignProbe::start(mc_control::fsm::Controller & ctl_)
   secondary_orientation_task_->damping(ctl.params_.vector_orientation.damping);
   ctl.solver().addTask(secondary_orientation_task_);
 
-  // Reuse PeakTorqueConstraint if already created
+  // Reuse resident PeakTorqueConstraint (disabled until downswing)
   if(ctl.params_.peak_torque.enable && ctl.peakTorqueConstraint)
   {
+    ctl.peakTorqueConstraint->setEnabled(false);
     ctl.peakTorqueConstraint->gamma(ctl.params_.peak_torque.gamma);
     ctl.peakTorqueConstraint->limitMultiplier(ctl.params_.peak_torque.torque_limit_multiplier);
     ctl.peakTorqueConstraint->impactNormal(ctl.nail_normal_vector_world_frame);
   }
+  ctl.peak_torque_cbf_active = false;
 
   mc_rtc::log::info(
       "[HammeringAlignProbe] Tap {}/{}: target=[{:.4f}, {:.4f}, {:.4f}], vz={:.2f} m/s, dur={:.2f} s",
@@ -209,7 +204,7 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
     if(ctl.params_.peak_torque.enable && !ctl.peak_torque_cbf_active && ctl.peakTorqueConstraint)
     {
       ctl.peak_torque_cbf_active = true;
-      ctl.solver().addConstraintSet(ctl.peakTorqueConstraint);
+      ctl.peakTorqueConstraint->setEnabled(true);
     }
   }
 
@@ -270,13 +265,12 @@ bool HammeringAlignProbe::run(mc_control::fsm::Controller & ctl_)
 void HammeringAlignProbe::teardown(mc_control::fsm::Controller & ctl_)
 {
   auto & ctl = static_cast<HammeringTask_Torque &>(ctl_);
-  ctl.gui()->removeElement({}, ctl.params_.stop_hammering_button_name);
-  ctl.gui()->removeElement({"Hammering task", "Debug"}, "BSpline Nominal Trajectory");
   ctl.logger().removeLogEntry("bspline_approach_waypoint");
 
   ctl.reset_outer_loop_offset(false);
   bspline_.reset();
   sampled_trajectory_.clear();
+  ctl.sampled_bspline_trajectory_.clear();
 
   if(transform_task_)
   {
@@ -297,9 +291,9 @@ void HammeringAlignProbe::teardown(mc_control::fsm::Controller & ctl_)
   ctl.vector_orientation_active_weight_ = 0.0;
   ctl.vector_orientation_error = 0.0;
 
-  if(ctl.peakTorqueConstraint && ctl.peak_torque_cbf_active)
+  if(ctl.peakTorqueConstraint)
   {
-    ctl.solver().removeConstraintSet(*ctl.peakTorqueConstraint);
+    ctl.peakTorqueConstraint->setEnabled(false);
   }
   ctl.peak_torque_cbf_active = false;
 

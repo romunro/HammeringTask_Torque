@@ -217,6 +217,11 @@ HammeringTask_Torque::HammeringTask_Torque(mc_rbdyn::RobotModulePtr rm, double d
     hammer_imu_sub_->start(params_.hammer_imu.topic);
   }
 
+  if(params_.peak_torque.enable)
+  {
+    init_peak_torque_constraint();
+  }
+
   add_logs();
   addToGUI();
   mc_rtc::log::success("HammeringTask_Torque initialized in {} mode with active LIPM stabilizer (foot dof=[0,0,1,1,1,0]).",
@@ -249,6 +254,7 @@ bool HammeringTask_Torque::run()
       rt_cpu_ = cpu;
       if(mobility_worker_) mobility_worker_->excludeRtCpu(rt_cpu_);
       if(hammer_imu_sub_) hammer_imu_sub_->excludeRtCpu(rt_cpu_);
+      if(peakTorqueConstraint) peakTorqueConstraint->excludeRtCpu(rt_cpu_);
     }
   }
 #endif
@@ -1761,6 +1767,150 @@ double HammeringTask_Torque::compute_vector_orientation_error() const
   const Eigen::Vector3d target_dir = (-nail_normal_vector_world_frame).normalized();
   const Eigen::Vector3d actual_dir = (R.transpose() * normal_vector_to_align_in_hammerhead_frame).normalized();
   return std::acos(std::clamp(target_dir.dot(actual_dir), -1.0, 1.0));
+}
+
+void HammeringTask_Torque::init_peak_torque_constraint()
+{
+  if(peakTorqueConstraint)
+  {
+    return;
+  }
+
+  mc_solver::PeakTorqueConfig pt_config;
+  pt_config.gamma = params_.peak_torque.gamma;
+  pt_config.limit_multiplier = params_.peak_torque.torque_limit_multiplier;
+  pt_config.worker_rate_hz = params_.peak_torque.update_frequency;
+  pt_config.c_res = params_.impulse.c_res;
+  pt_config.delta_t = params_.impulse.delta_t;
+
+  pt_config.K = params_.peak_torque.K;
+  pt_config.B = params_.peak_torque.B;
+  pt_config.F_S = params_.peak_torque.F_S;
+  pt_config.F_C = params_.peak_torque.F_C;
+  pt_config.v_S = params_.peak_torque.v_S;
+  pt_config.D = params_.peak_torque.D;
+
+  for(const auto & [jname, jf] : params_.peak_torque.joint_friction)
+  {
+    mc_solver::JointFrictionConfig jfc;
+    jfc.K = jf.K;
+    jfc.B = jf.B;
+    jfc.F_S = jf.F_S;
+    jfc.F_C = jf.F_C;
+    jfc.v_S = jf.v_S;
+    jfc.D = jf.D;
+    pt_config.joint_friction[jname] = jfc;
+  }
+
+  const auto & mb = robot().mb();
+  int startParam = robot().tvmRobot().qFloatingBase() ? robot().tvmRobot().qFloatingBase()->space().tSize() : 0;
+  int actDofs = mb.nrDof() - startParam;
+  pt_config.rotor_inertias = Eigen::VectorXd::Constant(actDofs, 0.05);
+
+  int matched_friction_joints = 0;
+  int total_actuated_joints = 0;
+  std::vector<std::string> missing_friction_joints;
+
+  for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
+  {
+    int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
+    int actDof = dofPos - startParam;
+    const auto & j = mb.joint(static_cast<int>(jIdx));
+    if(actDof >= 0 && j.dof() > 0)
+    {
+      total_actuated_joints++;
+      if(pt_config.joint_friction.count(j.name()))
+      {
+        matched_friction_joints++;
+      }
+      else
+      {
+        missing_friction_joints.push_back(j.name());
+      }
+
+      double Ir = j.rotorInertia();
+      double kr = j.gearRatio();
+      double J_refl = (kr > 0.0) ? (Ir * kr * kr) : Ir;
+      for(int d = 0; d < j.dof(); ++d)
+      {
+        if(actDof + d < actDofs)
+        {
+          pt_config.rotor_inertias(actDof + d) = (J_refl > 0.0) ? J_refl : 0.05;
+        }
+      }
+    }
+  }
+
+  if(missing_friction_joints.empty() && total_actuated_joints > 0)
+  {
+    auto fmt_jf = [&](const std::string & jn) -> std::string {
+      if(!pt_config.joint_friction.count(jn)) return jn + "=N/A";
+      const auto & p = pt_config.joint_friction.at(jn);
+      return fmt::format("{}(K={:.0f},F_S={:.1f},D={:.1f})", jn, p.K, p.F_S, p.D);
+    };
+    mc_rtc::log::success(
+        "[HammeringTask_Torque] Verified HRP-5P per-joint CBF friction model: {}/{} actuated joints matched "
+        "[{}, {}, {}, {}].",
+        matched_friction_joints, total_actuated_joints,
+        fmt_jf("LSP"), fmt_jf("LEP"), fmt_jf("LWRP"), fmt_jf("LHDY"));
+  }
+  else
+  {
+    mc_rtc::log::error(
+        "[HammeringTask_Torque] Per-joint CBF friction coverage INCOMPLETE: {}/{} joints matched ({} fell back to defaults).",
+        matched_friction_joints, total_actuated_joints, missing_friction_joints.size());
+  }
+
+  const auto & impact_limits = params_.peak_torque.impact_limits;
+  if(!impact_limits.empty())
+  {
+    pt_config.custom_torque_limits = Eigen::VectorXd::Zero(actDofs);
+    for(size_t jIdx = 0; jIdx < mb.joints().size(); ++jIdx)
+    {
+      int dofPos = mb.jointPosInDof(static_cast<int>(jIdx));
+      int actDof = dofPos - startParam;
+      const auto & j = mb.joint(static_cast<int>(jIdx));
+      if(actDof >= 0 && j.dof() > 0)
+      {
+        double limit_val = impact_limits.count(j.name()) ? impact_limits.at(j.name()) : 100.0;
+        for(int d = 0; d < j.dof(); ++d)
+        {
+          if(actDof + d < actDofs)
+          {
+            pt_config.custom_torque_limits(actDof + d) = limit_val;
+          }
+        }
+      }
+    }
+    mc_rtc::log::info(
+        "[HammeringTask_Torque] Loaded {} impact torque limits (LHDY: {} Nm, LWRP: {} Nm, LWRR: {} Nm, LEP: {} Nm).",
+        impact_limits.size(),
+        impact_limits.count("LHDY") ? impact_limits.at("LHDY") : 0.0,
+        impact_limits.count("LWRP") ? impact_limits.at("LWRP") : 0.0,
+        impact_limits.count("LWRR") ? impact_limits.at("LWRR") : 0.0,
+        impact_limits.count("LEP") ? impact_limits.at("LEP") : 0.0);
+  }
+
+  peakTorqueConstraint = std::make_unique<mc_solver::PeakTorqueConstraint>(
+      robot(),
+      params_.hammer_head_frame,
+      nail_normal_vector_world_frame,
+      pt_config);
+  // Keep resident in TVM solver from startup with worker sleeping (0% CPU) until downswing enables it
+  peakTorqueConstraint->setEnabled(false);
+  if(rt_cpu_ >= 0)
+  {
+    peakTorqueConstraint->excludeRtCpu(rt_cpu_);
+  }
+  solver().addConstraintSet(peakTorqueConstraint);
+  peak_torque_cbf_active = false;
+  mc_rtc::log::info(
+      "[HammeringTask_Torque] Resident PeakTorqueConstraint added to TVM solver (disabled until downswing, "
+      "gamma={}, limit_mult={}, delta_t={:.3f}s, freq={} Hz).",
+      params_.peak_torque.gamma,
+      params_.peak_torque.torque_limit_multiplier,
+      params_.impulse.delta_t,
+      params_.peak_torque.update_frequency);
 }
 
 Eigen::Vector3d HammeringTask_Torque::clamp_offset_xyz(const Eigen::Vector3d & v, double max_xy, double max_z)
